@@ -1,32 +1,181 @@
+#include "common/defines.h"
 #include <aarch64/mmu.h>
 #include <common/rc.h>
 #include <common/spinlock.h>
 #include <driver/memlayout.h>
 #include <kernel/mem.h>
-// #include <kernel/printk.h>
-
+#include <common/list.h>
+#include <common/string.h>
+#include <kernel/printk.h>
 RefCount kalloc_page_cnt;
+SpinLock mem_lock;
+extern char end[];
+int page_cnt = 0;
+void *zero_page;
+QueueNode *pages;
+typedef struct PageHeader {
+    ListNode link;
+    u16 tot_blocks;
+    u16 free_blocks;
+    u16 class;
+    void *free_head;
+} PageHeader;
+#define MAX_CLASSES 17
+static const usize class_sizes[MAX_CLASSES] = { 8,   16,  24,   32,   48,  64,
+                                                96,  128, 160,  192,  256, 384,
+                                                512, 768, 1024, 1536, 2048 };
 
-void kinit() {
+static ListNode *class_pages_with_free[MAX_CLASSES];
+static SpinLock class_locks[MAX_CLASSES];
+
+void kinit()
+{
     init_rc(&kalloc_page_cnt);
+    init_spinlock(&mem_lock);
+    u64 base_page = PAGE_BASE((u64)(&end)) + 2 * PAGE_SIZE;
+    for (u64 p = base_page; p < P2K(PHYSTOP); p += PAGE_SIZE) {
+        add_to_queue(&pages, (QueueNode *)p);
+        page_cnt++;
+    }
+    zero_page = (void *)(base_page - PAGE_SIZE);
+    memset(zero_page, 0, PAGE_SIZE);
+    for (int i = 0; i < MAX_CLASSES; ++i) {
+        init_spinlock(&class_locks[i]);
+        class_pages_with_free[i] = NULL;
+    }
 }
 
-void* kalloc_page() {
+void *kalloc_page()
+{
+    acquire_spinlock(&mem_lock);
+    QueueNode *queue_top = fetch_from_queue(&pages);
+    if (queue_top == NULL) {
+        release_spinlock(&mem_lock);
+        printk("kalloc_page: fail to alloc new page");
+        return NULL;
+    }
+    void *p = (void *)queue_top;
+    release_spinlock(&mem_lock);
+    memset(p, 0, PAGE_SIZE);
     increment_rc(&kalloc_page_cnt);
-
-    return NULL;
+    return p;
 }
 
-void kfree_page(void* p) {
+void kfree_page(void *p)
+{
+    if (p == NULL) {
+        return;
+    }
+    acquire_spinlock(&mem_lock);
+    add_to_queue(&pages, (QueueNode *)p);
+    release_spinlock(&mem_lock);
     decrement_rc(&kalloc_page_cnt);
-
     return;
 }
 
-void* kalloc(unsigned long long size) {
-    return NULL;
+static inline int get_size_class(usize n)
+{
+    // round up to 8-byte units
+    n = (n + 7) & ~7ULL;
+    for (int i = 0; i < MAX_CLASSES; i++) {
+        if (n <= class_sizes[i]) {
+            return i;
+        }
+    }
+    return -1; // too big: fallback to full-page allocation
 }
 
-void kfree(void* ptr) {
-    return;
+void *kalloc(unsigned long long size)
+{
+    int cls = get_size_class((usize)size);
+    if (cls < 0)
+        return kalloc_page(); // out of scope for Lab 1, but safe
+
+    acquire_spinlock(&class_locks[cls]);
+    ListNode *head = class_pages_with_free[cls];
+
+    if (head) {
+        PageHeader *ph = container_of(head, PageHeader, link);
+        void *blk = ph->free_head;
+        ph->free_head = *(void **)blk;
+        ph->free_blocks--;
+
+        if (ph->free_blocks == 0)
+            class_pages_with_free[cls] = _detach_from_list(&ph->link);
+
+        release_spinlock(&class_locks[cls]);
+        return blk;
+    }
+    release_spinlock(&class_locks[cls]);
+
+    void *pg = kalloc_page();
+    if (!pg)
+        return NULL;
+
+    PageHeader *ph = (PageHeader *)pg;
+    ph->class = cls;
+    ph->free_head = NULL;
+
+    const usize hsz = (sizeof(PageHeader) + 7) & ~7ULL;
+    const usize bsz = class_sizes[cls];
+    const usize avail = PAGE_SIZE - hsz;
+    const int nblk = (int)(avail / bsz);
+
+    ph->tot_blocks = (u16)nblk;
+    ph->free_blocks = (u16)nblk;
+
+    char *cur = (char *)pg + hsz;
+    for (int i = 0; i < nblk; ++i) {
+        *(void **)cur = ph->free_head;
+        ph->free_head = cur;
+        cur += bsz;
+    }
+
+    // Allocate one block from this page, then publish the page if still has free
+    void *blk = ph->free_head;
+    ph->free_head = *(void **)blk;
+    ph->free_blocks--;
+
+    acquire_spinlock(&class_locks[cls]);
+    if (ph->free_blocks > 0) // page still has free slots: put it on the list
+        class_pages_with_free[cls] =
+                _insert_into_list(class_pages_with_free[cls], &ph->link);
+    release_spinlock(&class_locks[cls]);
+
+    return blk;
+}
+
+void kfree(void *ptr)
+{
+    if (!ptr)
+        return;
+
+    // owner page is the page base
+    PageHeader *ph = (PageHeader *)PAGE_BASE((u64)ptr);
+    int cls = ph->class;
+
+    acquire_spinlock(&class_locks[cls]);
+
+    bool was_full = (ph->free_blocks == 0);
+
+    // push block back to page's in-page free stack
+    *(void **)ptr = ph->free_head;
+    ph->free_head = ptr;
+    ph->free_blocks++;
+
+    if (ph->free_blocks == ph->tot_blocks) {
+        if (was_full == false) {
+            class_pages_with_free[cls] = _detach_from_list(&ph->link);
+        }
+        release_spinlock(&class_locks[cls]);
+        kfree_page((void *)ph);
+        return;
+    }
+
+    // page has some free slots but is not empty: if it was full, (re)publish it
+    if (was_full)
+        class_pages_with_free[cls] =
+                _insert_into_list(class_pages_with_free[cls], &ph->link);
+
+    release_spinlock(&class_locks[cls]);
 }
