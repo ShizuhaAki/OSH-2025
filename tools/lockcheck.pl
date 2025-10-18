@@ -4,86 +4,136 @@ use warnings;
 use File::Find;
 use File::Basename;
 
-# 获取命令行参数
-my $root = shift @ARGV or die "Usage: $0 <directory>\n";
+# ------------------------------------------------------------
+# 主程序入口
+# ------------------------------------------------------------
+@ARGV or die "Usage: $0 <file_or_dir> [more ...]\n";
 
-my @c_files;
-find(
-    sub {
-        return unless -f $_;
-        return unless /\.c$/;
-        push @c_files, $File::Find::name;
-    },
-    $root
-);
-
-foreach my $file (@c_files) {
-    check_file($file);
+my @targets;
+for my $path (@ARGV) {
+    if (-d $path) {
+        find(
+            { wanted => sub {
+                  return unless -f $_;
+                  return unless /\.c$/;
+                  push @targets, $File::Find::name;
+              },
+              no_chdir => 1
+            },
+            $path
+        );
+    } elsif (-f $path) {
+        push @targets, $path;
+    } else {
+        warn "Skipping $path (not found)\n";
+    }
 }
 
-sub check_file {
-    my ($path) = @_;
-    open my $fh, '<', $path or do {
-        warn "Cannot open $path: $!\n";
+for my $file (@targets) {
+    analyze_file($file);
+}
+
+# ------------------------------------------------------------
+# 分析单个文件
+# ------------------------------------------------------------
+sub analyze_file {
+    my ($file) = @_;
+    open my $fh, '<', $file or do {
+        warn "Cannot open $file: $!\n";
         return;
     };
-    local $/ = undef;
-    my $code = <$fh>;
+    my @lines = <$fh>;
     close $fh;
 
-    # 删除注释，避免干扰
-    $code =~ s{//.*?$}{}mg;
-    $code =~ s{/\*.*?\*/}{}sg;
+    my %acquires;
+    my %releases;
+    my $depth = 0;
 
-    # 提取函数定义
-    while ($code =~ /
-        ([\w\s\*]+?)              # 返回类型
-        \b(\w+)\s*                # 函数名
-        \([^;{]*\)\s*             # 参数列表
-        \{                        # 左花括号
-    /gx) {
-        my $func_name = $2;
-        next if $func_name eq "if";
-        my $start = pos($code);
-        my $body = extract_function_body(substr($code, $start));
-        next unless defined $body;
+    # 记录每一行的深度，便于函数边界判断
+    my @depth_at_line;
 
-        my %count;
-        while ($body =~ /\b(acquire|release)_([A-Za-z0-9_]+)\b/g) {
-            my ($type, $key) = ($1, $2);
-            $count{$key}{$type}++;
+    for my $i (0 .. $#lines) {
+        my $line = $lines[$i];
+
+        # 删除注释（简化干扰）
+        $line =~ s{//.*$}{};      # 行注释
+        $line =~ s{/\*.*?\*/}{}g; # 简单块注释（同一行）
+
+        my $current_depth = $depth;
+        $depth_at_line[$i] = $current_depth;
+
+        if ($line =~ /\bacquire_([A-Za-z0-9_]+)/) {
+            push @{ $acquires{$1} }, { line => $i + 1, depth => $current_depth };
+        }
+        if ($line =~ /\brelease_([A-Za-z0-9_]+)/) {
+            push @{ $releases{$1} }, { line => $i + 1, depth => $current_depth };
         }
 
-        my @problems;
-        for my $key (keys %count) {
-            my $a = $count{$key}{acquire} // 0;
-            my $r = $count{$key}{release} // 0;
-            if ($a != $r) {
-                push @problems, sprintf "%s: acquire=%d, release=%d", $key, $a, $r;
+        # 在行尾更新层级
+        my $opens  = () = $line =~ /\{/g;
+        my $closes = () = $line =~ /\}/g;
+        $depth += $opens - $closes;
+        $depth = 0 if $depth < 0;  # 防御性保护
+    }
+
+    # -------------------------------
+    # 分析 acquire 与 release 配对
+    # -------------------------------
+    my $any = 0;
+    foreach my $lock (sort keys %acquires) {
+        $any = 1;
+        for my $acq (@{ $acquires{$lock} }) {
+            print "$file: acquire_$lock on line $acq->{line}\n";
+
+            my @candidates;
+            for my $rel (@{ $releases{$lock} // [] }) {
+                next if $rel->{line} <= $acq->{line};
+
+                # 检查中间是否越过函数边界
+                my $crosses_zero = 0;
+                for my $j ($acq->{line} - 1 .. $rel->{line} - 1) {
+                    if (defined $depth_at_line[$j] && $depth_at_line[$j] == 0 && $j > $acq->{line} - 1) {
+                        $crosses_zero = 1;
+                        last;
+                    }
+                }
+                next if $crosses_zero;  # 跳过跨函数 release
+
+                push @candidates, $rel;
             }
-        }
 
-        if (@problems) {
-            print "In file $path, function $func_name:\n";
-            print "  " . join("\n  ", @problems) . "\n\n";
+            if (!@candidates) {
+                print "   warning: no possible release I can find, please recheck\n\n";
+                next;
+            }
+            my $haswillbe = 0;
+            for my $rel (@candidates) {
+                my $msg;
+                if ($rel->{depth} == $acq->{depth}) {
+                    $msg = "will be";
+                    $haswillbe = 1;
+                } elsif (abs($rel->{depth} - $acq->{depth}) <= 1) {
+                    $msg = "might be";
+                } else {
+                    $msg = "might be (different scope)";
+                }
+                printf "   %s: released on line %d\n", $msg, $rel->{line};
+            }
+            print "\n";
         }
     }
-}
 
-# 从当前位置提取完整函数体，匹配花括号平衡
-sub extract_function_body {
-    my ($text) = @_;
-    my $depth = 1;
-    my $body = '';
-    for (my $i = 0; $i < length($text); $i++) {
-        my $ch = substr($text, $i, 1);
-        $body .= $ch;
-        if ($ch eq '{') {
-            $depth++;
-        } elsif ($ch eq '}') {
-            $depth--;
-            last if $depth == 0;
+    # -------------------------------
+    # 检查孤立 release
+    # -------------------------------
+    foreach my $lock (sort keys %releases) {
+        next if $acquires{$lock};
+        $any = 1;
+        for my $rel (@{ $releases{$lock} }) {
+            print "$file: release_$lock on line $rel->{line}\n";
+            print "   warning: no prior acquire found\n\n";
         }
     }
-    return $depth == 0 ? $body : undef;
+
+    print "---\n\n" if $any;
 }
