@@ -8,16 +8,19 @@
 enum procstate { UNUSED, RUNNABLE, RUNNING, SLEEPING, ZOMBIE };
 
 typedef struct UserContext {
-    // TODO: customize your trap frame
+    u64 spsr, elr, lr, sp;
+    u64 x[18];
 } UserContext;
 
 typedef struct KernelContext {
-    // TODO: customize your context
+    u64 lr, x0, x1;
+    u64 x[11];
 } KernelContext;
 
 // embeded data for procs
 struct schinfo {
     // TODO: customize your sched info
+    ListNode ready_queue_node;
 };
 
 typedef struct Proc {
