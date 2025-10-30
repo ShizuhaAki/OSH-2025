@@ -98,3 +98,15 @@ NO_INLINE NO_RETURN void _panic(const char *, int);
         if (!(expr)) \
             PANIC(); \
     })
+
+#ifndef bzero
+#define bzero(b, len) (memset((b), 0, (len)))
+#endif
+
+#ifndef bcopy
+#define bcopy(src, dst, n) (memmove((dst), (src), (n)))
+#endif
+
+#ifndef index
+#define index(s, c) (strchr((s), (c)))
+#endif
