@@ -1,4 +1,5 @@
 #include "aarch64/mmu.h"
+#include "common/defines.h"
 #include <kernel/pt.h>
 #include <kernel/mem.h>
 #include <common/string.h>
@@ -86,8 +87,7 @@ static void dfs_free_page(PTEntriesPtr p, int dep)
     }
 
     for (int i = 0; i < N_PTE_PER_TABLE; i++) {
-        IF_SET(p[i])
-        {
+        IF_SET (p[i]) {
             PTEntriesPtr q = GET_PTEPTR(p[i]);
             dfs_free_page(q, dep + 1);
             p[i] = NULL;
@@ -112,7 +112,8 @@ void free_pgdir(struct pgdir *pgdir)
 void attach_pgdir(struct pgdir *pgdir)
 {
     extern PTEntries invalid_pt;
-    IF_SET(pgdir->pt)
-    arch_set_ttbr0(K2P(pgdir->pt));
-    else arch_set_ttbr0(K2P(&invalid_pt));
+    IF_SET (pgdir->pt)
+        arch_set_ttbr0(K2P(pgdir->pt));
+    else
+        arch_set_ttbr0(K2P(&invalid_pt));
 }
