@@ -110,3 +110,6 @@ NO_INLINE NO_RETURN void _panic(const char *, int);
 #ifndef index
 #define index(s, c) (strchr((s), (c)))
 #endif
+
+#define IF_SET(p) if (((p)) != NULL)
+#define IF_UNSET(p) if (((p)) == NULL)

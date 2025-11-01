@@ -7,7 +7,7 @@
 
 // helper macros
 #define PAGE_VALID(x) (x & PTE_VALID)
-#define GET_PTEPTR(x) ((PTEntriesPtr) P2K(PTE_ADDRESS(x)))
+#define GET_PTEPTR(x) ((PTEntriesPtr)P2K(PTE_ADDRESS(x)))
 
 static int va_part(u64 va, int level)
 {
@@ -55,7 +55,8 @@ static PTEntriesPtr dfs_access_page(PTEntriesPtr pt, int level, u64 va,
 PTEntriesPtr get_pte(struct pgdir *pgdir, u64 va, bool alloc)
 {
     debugk("access %lld, with alloc %d\n", va, alloc);
-    if (!pgdir->pt) {
+    IF_UNSET(pgdir->pt)
+    {
         if (!alloc)
             return NULL;
         pgdir->pt = kalloc_page();
@@ -78,13 +79,15 @@ static void dfs_free_page(PTEntriesPtr p, int dep)
         return;
     }
 
-    if (!p) {
+    IF_UNSET(!p)
+    {
         kfree_page(p);
         return;
     }
 
     for (int i = 0; i < N_PTE_PER_TABLE; i++) {
-        if (p[i]) {
+        IF_SET(p[i])
+        {
             PTEntriesPtr q = GET_PTEPTR(p[i]);
             dfs_free_page(q, dep + 1);
             p[i] = NULL;
@@ -100,8 +103,8 @@ static void dfs_free_page(PTEntriesPtr p, int dep)
 // note: actual implementation in dfs_free_page
 void free_pgdir(struct pgdir *pgdir)
 {
-    if (!pgdir->pt)
-        return;
+    IF_UNSET(pgdir->pt)
+    return;
     dfs_free_page(pgdir->pt, 0);
     pgdir->pt = NULL;
 }
@@ -109,8 +112,7 @@ void free_pgdir(struct pgdir *pgdir)
 void attach_pgdir(struct pgdir *pgdir)
 {
     extern PTEntries invalid_pt;
-    if (pgdir->pt)
-        arch_set_ttbr0(K2P(pgdir->pt));
-    else
-        arch_set_ttbr0(K2P(&invalid_pt));
+    IF_SET(pgdir->pt)
+    arch_set_ttbr0(K2P(pgdir->pt));
+    else arch_set_ttbr0(K2P(&invalid_pt));
 }
