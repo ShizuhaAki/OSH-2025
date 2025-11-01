@@ -9,7 +9,7 @@
 #define PAGE_VALID(x) (x & PTE_VALID)
 #define GET_PTEPTR(x) ((PTEntriesPtr) P2K(PTE_ADDRESS(x)))
 
-static int va_part(int va, int level)
+static int va_part(u64 va, int level)
 {
     switch (level) {
     case 0:
@@ -84,7 +84,7 @@ static void dfs_free_page(PTEntriesPtr p, int dep)
     }
 
     for (int i = 0; i < N_PTE_PER_TABLE; i++) {
-        if (!p[i]) {
+        if (p[i]) {
             PTEntriesPtr q = GET_PTEPTR(p[i]);
             dfs_free_page(q, dep + 1);
             p[i] = NULL;
