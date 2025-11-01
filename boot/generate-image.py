@@ -29,7 +29,7 @@ def generate_boot_image(target, files):
         sh(f'mcopy -i {target} {file} ::{Path(file).name};')
 
 def generate_fs_image(target, files):
-	sh(f'cc ../src/user/mkfs/main.c -o ../build/mkfs -I../src/')
+	sh(f'cc -std=c17 ../src/user/mkfs/main.c -o ../build/mkfs -I../src/')
 	file_list=""
 	for file in files:
 		file_list = file_list + "../build/src/user/" + str(file) + ' '
