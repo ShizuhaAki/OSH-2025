@@ -76,22 +76,27 @@ bool activate_proc(Proc *p)
 {
     debugk("activate proc %d\n", p->pid);
     acquire_sched_lock();
-    // if the proc->state is RUNNING/RUNNABLE, do nothing
-    if (p->state == RUNNING || p->state == RUNNABLE) {
+
+    switch (p->state) {
+    case RUNNING:
+    case RUNNABLE:
         debugk("activate proc %d: did nothing because it is already runnable\n",
                p->pid);
         release_sched_lock();
         return false;
-    }
-    // if the proc->state if SLEEPING/UNUSED, set the process state to RUNNABLE and add it to the sched queue
-    if (p->state == SLEEPING || p->state == UNUSED) {
+
+    case SLEEPING:
+    case UNUSED:
         debugk("activate proc %d: set to runnable\n", p->pid);
         p->state = RUNNABLE;
         _insert_into_list(&ready_queue, &p->schinfo.ready_queue_node);
-    } else {
+        break;
+
+    default:
         errk("ABOUT TO PANIC! p->state is unexpectedly %d\n", p->state);
         PANIC();
     }
+
     release_sched_lock();
     return true;
 }
