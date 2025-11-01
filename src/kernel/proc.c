@@ -1,6 +1,7 @@
 #include "common/defines.h"
 #include "common/sem.h"
 #include "common/spinlock.h"
+#include "kernel/pt.h"
 #include <kernel/proc.h>
 #include <kernel/mem.h>
 #include <kernel/sched.h>
@@ -55,12 +56,13 @@ void init_proc(Proc *p)
     p->kstack = kalloc_page();
 
     init_schinfo(&p->schinfo);
-
+    init_pgdir(&p->pgdir);
     p->kcontext =
             (KernelContext *)((u64)p->kstack + PAGE_SIZE - 16 -
                               sizeof(UserContext) - sizeof(KernelContext));
     p->ucontext = (UserContext *)((u64)p->kstack + PAGE_SIZE - 16 -
                                   sizeof(UserContext));
+
     release_spinlock(&proclock);
     debugk("init_proc end\n");
 }
@@ -181,7 +183,7 @@ NO_RETURN void exit(int code)
         acquire_sched_lock();
     }
     // 2. clean up the resources
-
+    free_pgdir(&this->pgdir);
     // self exit
     release_sched_lock();
     post_sem(&thisproc()->parent->childexit);
@@ -194,9 +196,37 @@ NO_RETURN void exit(int code)
     PANIC(); // prevent the warning of 'no_return function returns'
 }
 
+static Proc *dfs_find_process(int pid, Proc *cur)
+{
+    if (cur->pid == pid && !is_unused(cur)) {
+        // found
+        return cur;
+    }
+    _for_in_list(p, &cur->children)
+    {
+        if (p == &cur->children)
+            continue;
+        Proc *child = container_of(p, Proc, ptnode);
+        Proc *res = dfs_find_process(pid, child);
+        if (res)
+            return res;
+    }
+    return NULL;
+}
+
 int kill(int pid)
 {
     // TODO:
     // Set the killed flag of the proc to true and return 0.
     // Return -1 if the pid is invalid (proc not found).
+    acquire_spinlock(&proclock);
+    Proc *victim = dfs_find_process(pid, &root_proc);
+    release_spinlock(&proclock);
+
+    if (victim != NULL) {
+        victim->killed = true;
+        activate_proc(victim);
+        return 0;
+    }
+    return -1;
 }

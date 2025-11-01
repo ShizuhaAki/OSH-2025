@@ -7,7 +7,7 @@
 
 // helper macros
 #define PAGE_VALID(x) (x & PTE_VALID)
-#define GET_PTEPTR(x) (PTEntriesPtr) P2K(PTE_ADDRESS(x))
+#define GET_PTEPTR(x) ((PTEntriesPtr) P2K(PTE_ADDRESS(x)))
 
 static int va_part(int va, int level)
 {
@@ -54,6 +54,7 @@ static PTEntriesPtr dfs_access_page(PTEntriesPtr pt, int level, u64 va,
 // Return Kernel Address.
 PTEntriesPtr get_pte(struct pgdir *pgdir, u64 va, bool alloc)
 {
+    debugk("access %lld, with alloc %d\n", va, alloc);
     if (!pgdir->pt) {
         if (!alloc)
             return NULL;
@@ -65,7 +66,9 @@ PTEntriesPtr get_pte(struct pgdir *pgdir, u64 va, bool alloc)
 
 void init_pgdir(struct pgdir *pgdir)
 {
-    pgdir->pt = NULL;
+    debugk("init pgdir on %x\n", pgdir);
+    pgdir->pt = kalloc_page();
+    memset(pgdir->pt, 0, PAGE_SIZE);
 }
 
 static void dfs_free_page(PTEntriesPtr p, int dep)
@@ -76,6 +79,7 @@ static void dfs_free_page(PTEntriesPtr p, int dep)
     }
 
     if (!p) {
+        kfree_page(p);
         return;
     }
 
