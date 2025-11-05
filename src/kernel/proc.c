@@ -112,8 +112,12 @@ int wait(int *exitcode)
         return -1;
     }
     release_spinlock(&proclock);
+    infok("try wait for sem\n");
     if (!wait_sem(&this->childexit)) {
+        infok("black\n");
         return -1;
+    } else {
+        infok("white\n");
     }
 
     // 2. wait for childexit
@@ -136,7 +140,6 @@ int wait(int *exitcode)
     if (zombie_child != NULL) {
         ASSERT(zombie_child->state == ZOMBIE);
         _detach_from_list(&zombie_child->ptnode);
-        _detach_from_list(&zombie_child->schinfo.ready_queue_node);
         *exitcode = zombie_child->exitcode;
         kfree_page(zombie_child->kstack);
         int pid = zombie_child->pid;

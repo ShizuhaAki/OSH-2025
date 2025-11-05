@@ -90,6 +90,7 @@ void user_proc_test()
     printk("done\n");
     for (int i = 0; i < 22; i++)
         ASSERT(kill(pids[i]) == 0);
+    printk("kill issue OK");
     for (int i = 0; i < 22; i++) {
         int code;
         int pid = wait(&code);

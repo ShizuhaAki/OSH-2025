@@ -21,7 +21,8 @@ typedef struct KernelContext {
 // embeded data for procs
 struct schinfo {
     // TODO: customize your sched info
-    ListNode ready_queue_node;
+    struct rb_node_ rb_tree_node;
+    u64 rruntime; // real runtime, because we didn't do virtual runtime
 };
 
 typedef struct Proc {

@@ -1,6 +1,7 @@
 #include "common/defines.h"
 #include "common/list.h"
 #include "common/spinlock.h"
+#include "driver/clock.h"
 #include <kernel/sched.h>
 #include <kernel/proc.h>
 #include <kernel/mem.h>
@@ -8,29 +9,64 @@
 #include <aarch64/intrinsic.h>
 #include <kernel/cpu.h>
 #include <common/rbtree.h>
+#include <common/string.h>
 
 extern bool panic_flag;
+
+// this is used to define how long a time slice is
+#define PLANCK_TIME 20
 
 extern void swtch(KernelContext *new_ctx, KernelContext **old_ctx);
 static SpinLock schedlock;
 static ListNode ready_queue;
+static struct rb_root_ sched_rb_tree = { NULL };
+static struct timer sched_timer[NCPU];
+
+static bool cmp(rb_node lhs, rb_node rhs)
+{
+    struct schinfo *lnode = container_of(lhs, struct schinfo, rb_tree_node);
+    struct schinfo *rnode = container_of(rhs, struct schinfo, rb_tree_node);
+    if (lnode->rruntime < rnode->rruntime) {
+        return true;
+    } else if (lnode->rruntime == rnode->rruntime) {
+        return lnode < rnode;
+    } else {
+        return false;
+    }
+}
+
+static void timer_tick(struct timer *t)
+{
+    t->triggered = false;
+    acquire_sched_lock();
+    sched(RUNNABLE);
+}
 
 void init_sched()
 {
-    // TODO: initialize the scheduler
-    // 1. initialize the resources (e.g. locks, semaphores)
-    printk("init_sched begin\n");
     init_spinlock(&schedlock);
     init_list_node(&ready_queue);
-    // 2. initialize the scheduler info of each CPU
-    for (int i = 0; i < NCPU; i++) {
-        Proc *idle = (Proc *)kalloc(sizeof(Proc));
-        idle->idle = 1;
+
+    for (int i = 0; i < NCPU; ++i) {
+        Proc *idle = kalloc(sizeof(Proc));
+        if (idle == NULL)
+            PANIC();
+
+        memset(idle, 0, sizeof(Proc));
+        idle->idle = true;
         idle->state = RUNNING;
-        cpus[i].sched.thisproc = idle;
+        idle->pid = -1;
+        init_schinfo(&idle->schinfo);
+        init_list_node(&idle->children);
+        init_list_node(&idle->ptnode);
+
         cpus[i].sched.idle = idle;
+        cpus[i].sched.thisproc = idle;
+
+        sched_timer[i].triggered = false;
+        sched_timer[i].elapse = PLANCK_TIME;
+        sched_timer[i].handler = timer_tick;
     }
-    printk("init_sched end\n");
 }
 
 Proc *thisproc()
@@ -41,7 +77,9 @@ Proc *thisproc()
 void init_schinfo(struct schinfo *p)
 {
     // TODO: initialize your customized schinfo for every newly-created process
-    init_list_node(&p->ready_queue_node);
+
+    p->rb_tree_node.rb_right = p->rb_tree_node.rb_left = NULL;
+    p->rruntime = 0;
 }
 
 void acquire_sched_lock()
@@ -80,6 +118,7 @@ bool activate_proc(Proc *p)
     switch (p->state) {
     case RUNNING:
     case RUNNABLE:
+    case ZOMBIE:
         debugk("activate proc %d: did nothing because it is already runnable\n",
                p->pid);
         release_sched_lock();
@@ -89,7 +128,7 @@ bool activate_proc(Proc *p)
     case UNUSED:
         debugk("activate proc %d: set to runnable\n", p->pid);
         p->state = RUNNABLE;
-        _insert_into_list(&ready_queue, &p->schinfo.ready_queue_node);
+        _rb_insert(&p->schinfo.rb_tree_node, &sched_rb_tree, cmp);
         break;
 
     default:
@@ -106,13 +145,18 @@ static void update_this_state(enum procstate new_state)
     // TODO: if you use template sched funExtend the configuration format, so that ction, you should implement this routinue
     // update the state of current process to new_state, and modify the sched queue if necessary
     Proc *this = thisproc();
-    if((this != cpus[cpuid()].sched.idle) && (this->state == RUNNING || this->state == RUNNABLE)){
-        _detach_from_list(&this->schinfo.ready_queue_node);
-    }
+    enum procstate old_state = this->state;
     this->state = new_state;
-    if((this != cpus[cpuid()].sched.idle) && (this->state == RUNNING || this->state == RUNNABLE)){
-        _insert_into_list(ready_queue.prev, &this->schinfo.ready_queue_node);
-        // _insert_into_list(&ready_queue, &this->schinfo.ready_queue_node);
+
+    if (this->idle) {
+        return;
+    }
+
+    if (old_state != RUNNABLE && new_state == RUNNABLE) {
+        // became runnable
+        _rb_insert(&this->schinfo.rb_tree_node, &sched_rb_tree, cmp);
+    } else if (old_state == RUNNABLE && new_state != RUNNABLE) {
+        _rb_erase(&this->schinfo.rb_tree_node, &sched_rb_tree);
     }
 }
 
@@ -120,19 +164,21 @@ static Proc *pick_next()
 {
     // TODO: if using template sched function, you should implement this routinue
     // choose the next process to run, and return idle if no runnable process
-    debugk("enter\n");
-    _for_in_list(p, &ready_queue)
-    {
-        if (p == &ready_queue) {
-            continue;
-        }
-        Proc *proc = container_of(p, struct Proc, schinfo.ready_queue_node);
-        if (proc->state == RUNNABLE) {
-            debugk("picked %d\n", proc->pid);
-            return proc;
-        }
+    debugk("pick next\n");
+    if (panic_flag) {
+        goto idle;
     }
-    debugk("can't find anything so idle\n");
+    IF_UNSET(sched_rb_tree.rb_node)
+    {
+       goto idle;
+    }
+
+    rb_node node = _rb_first(&sched_rb_tree);
+    IF_SET (node) {
+        return container_of(node, Proc, schinfo.rb_tree_node);
+    }
+idle:
+    debugk("idle\n");
     return cpus[cpuid()].sched.idle;
 }
 
@@ -141,6 +187,11 @@ static void update_this_proc(Proc *p)
     // TODO: you should implement this routinue
     // update thisproc to the choosen process
     cpus[cpuid()].sched.thisproc = p;
+    struct timer *t = &sched_timer[cpuid()];
+    if (!t->triggered) {
+        cancel_cpu_timer(t);
+    }
+    set_cpu_timer(t);
 }
 
 // A simple scheduler.
@@ -148,14 +199,22 @@ static void update_this_proc(Proc *p)
 // call with sched_lock
 void sched(enum procstate new_state)
 {
-    debugk("sched: enter\n");
+    debugk("enter\n");
     auto this = thisproc();
     ASSERT(this->state == RUNNING);
     update_this_state(new_state);
+    this->schinfo.rruntime = get_timestamp_ms();
+    if (this->killed && new_state != ZOMBIE) {
+        release_sched_lock();
+        return;
+    }
+
     auto next = pick_next();
     update_this_proc(next);
     ASSERT(next->state == RUNNABLE);
     next->state = RUNNING;
+    _rb_erase(&next->schinfo.rb_tree_node, &sched_rb_tree);
+
     if (next != this) {
         attach_pgdir(&next->pgdir);
         swtch(next->kcontext, &this->kcontext);
