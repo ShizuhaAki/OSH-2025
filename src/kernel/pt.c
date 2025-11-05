@@ -55,7 +55,7 @@ static PTEntriesPtr dfs_access_page(PTEntriesPtr pt, int level, u64 va,
 // Return Kernel Address.
 PTEntriesPtr get_pte(struct pgdir *pgdir, u64 va, bool alloc)
 {
-    debugk("access %lld, with alloc %d\n", va, alloc);
+ //   debugk("access %lld, with alloc %d\n", va, alloc);
     IF_UNSET(pgdir->pt)
     {
         if (!alloc)
@@ -68,7 +68,6 @@ PTEntriesPtr get_pte(struct pgdir *pgdir, u64 va, bool alloc)
 
 void init_pgdir(struct pgdir *pgdir)
 {
-    debugk("init pgdir on %x\n", pgdir);
     pgdir->pt = kalloc_page();
     memset(pgdir->pt, 0, PAGE_SIZE);
 }
@@ -80,7 +79,7 @@ static void dfs_free_page(PTEntriesPtr p, int dep)
         return;
     }
 
-    IF_UNSET(!p)
+    IF_UNSET(p)
     {
         kfree_page(p);
         return;

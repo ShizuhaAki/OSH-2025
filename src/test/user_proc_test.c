@@ -36,6 +36,7 @@ void vm_test()
     attach_pgdir(&pg);
     for (u64 i = 0; i < 100000; i++)
         kfree_page(p[i]);
+    debugk("kalloc page count is %lld, p0 is %d\n", kalloc_page_cnt.count, p0);
     ASSERT(kalloc_page_cnt.count == p0);
     printk("vm_test PASS\n");
 }

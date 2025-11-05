@@ -25,7 +25,7 @@ void syscall_entry(UserContext *context)
 
     // if id >= NR_SYSCALL, panic.
     if (id >= NR_SYSCALL) {
-        errk("got syscall ID %d, but NR_SYSCALL is %d\n", id, NR_SYSCALL);
+        errk("got syscall ID %llu, but NR_SYSCALL is %d\n", id, NR_SYSCALL);
         PANIC();
     }
 
