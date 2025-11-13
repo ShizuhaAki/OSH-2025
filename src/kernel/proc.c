@@ -13,10 +13,59 @@
 Proc root_proc;
 
 static SpinLock proclock, pidlock;
-u64 maxpid;
+
+// PID Manager for recycling PIDs
+#define PID_MIN 1
+#define PID_MAX 32768
+static u8 pid_map[PID_MAX / 8];
+static int next_pid = PID_MIN; 
 
 void kernel_entry();
 void proc_entry();
+
+static int alloc_pid()
+{
+    acquire_spinlock(&pidlock);
+
+    int pid = next_pid;
+    int attempts = 0;
+
+    while (attempts < PID_MAX) {
+        int byte_index = pid / 8;
+        int bit_index = pid % 8;
+
+        // Check if PID is available
+        if (!(pid_map[byte_index] & (1 << bit_index))) {
+            pid_map[byte_index] |= (1 << bit_index);
+            next_pid = (pid + 1 < PID_MAX) ? (pid + 1) : PID_MIN;
+            release_spinlock(&pidlock);
+            return pid;
+        }
+
+        if (pid >= PID_MAX) {
+            pid = PID_MIN;
+        }
+        attempts++;
+    }
+
+    release_spinlock(&pidlock);
+    return -1;
+}
+
+static void free_pid(int pid)
+{
+    if (pid < PID_MIN || pid >= PID_MAX) {
+        return;
+    }
+
+    acquire_spinlock(&pidlock);
+    int byte_index = pid / 8;
+    int bit_index = pid % 8;
+
+    // Clear the bit to mark PID as available
+    pid_map[byte_index] &= ~(1 << bit_index);
+    release_spinlock(&pidlock);
+}
 
 // init_kproc initializes the kernel process
 // NOTE: should call after kinit
@@ -26,6 +75,11 @@ void init_kproc()
     // 1. init global resources (e.g. locks, semaphores)
     debugk("init_kproc begin\n");
     init_spinlock(&proclock);
+    init_spinlock(&pidlock);
+
+    // Initialize PID bitmap (all PIDs available)
+    memset(pid_map, 0, sizeof(pid_map));
+
     // 2. init the root_proc (finished)
 
     init_proc(&root_proc);
@@ -41,10 +95,13 @@ void init_proc(Proc *p)
     acquire_spinlock(&proclock);
     memset(p, 0, sizeof(Proc));
 
-    acquire_spinlock(&pidlock);
-    p->pid = ++maxpid;
+    p->pid = alloc_pid();
+    if (p->pid < 0) {
+        release_spinlock(&proclock);
+        errk("Failed to allocate PID: too many processes\n");
+        PANIC();
+    }
     debugk("assigned pid %d\n", p->pid);
-    release_spinlock(&pidlock);
 
     init_sem(&p->childexit, 0);
     init_list_node(&p->children);
@@ -143,6 +200,7 @@ int wait(int *exitcode)
         *exitcode = zombie_child->exitcode;
         kfree_page(zombie_child->kstack);
         int pid = zombie_child->pid;
+        free_pid(pid); // Recycle the PID
         kfree(zombie_child);
         release_sched_lock();
         release_spinlock(&proclock);
