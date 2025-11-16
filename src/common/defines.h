@@ -99,6 +99,10 @@ NO_INLINE NO_RETURN void _panic(const char *, int);
             PANIC(); \
     })
 
+#define LO(addr) (u32)((addr) & 0xffffffff)
+#define HI(addr) (u32)(((addr) >> 32) & 0xffffffff)
+#define REG(addr) (*(volatile u32 *)(u64)(addr))
+
 #ifndef bzero
 #define bzero(b, len) (memset((b), 0, (len)))
 #endif
