@@ -43,6 +43,12 @@ void trap_global_handler(UserContext *context)
     }
 
     // TODO: stop killed process while returning to user space
+    u64 mode_flag = (context->spsr) & 0xf;
+    if (mode_flag == 0x0 && thisproc()->killed) {
+        debugk("CPU %lld: Trapped called on killed process %d, calling exit. \n",
+               cpuid(), thisproc()->pid);
+        exit(-1);
+    }
 }
 
 NO_RETURN void trap_error_handler(u64 type)
