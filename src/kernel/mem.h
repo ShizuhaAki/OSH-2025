@@ -1,5 +1,5 @@
 #pragma once
-
+#include "common/defines.h"
 void kinit();
 
 WARN_RESULT void *kalloc_page();

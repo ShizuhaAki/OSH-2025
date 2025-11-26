@@ -37,7 +37,7 @@ void kinit()
         add_to_queue(&pages, (QueueNode *)p);
         page_cnt++;
     }
-    zero_page = (void *)(base_page - PAGE_SIZE);
+    zero_page = (void *)(base_page - PAGE_SIZE); /* != nil */
     memset(zero_page, 0, PAGE_SIZE);
     for (int i = 0; i < MAX_CLASSES; ++i) {
         init_spinlock(&class_locks[i]);

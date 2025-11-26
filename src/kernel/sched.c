@@ -128,7 +128,10 @@ bool _activate_proc(Proc *p, bool onalert)
     case UNUSED:
         debugk("activate proc %d: set to runnable\n", p->pid);
         p->state = RUNNABLE;
-        _rb_insert(&p->schinfo.rb_tree_node, &sched_rb_tree, cmp);
+        int err = _rb_insert(&p->schinfo.rb_tree_node, &sched_rb_tree, cmp);
+        if (err) {
+            PANIC();
+        }
         break;
 
     default:
@@ -154,7 +157,10 @@ static void update_this_state(enum procstate new_state)
 
     if (old_state != RUNNABLE && new_state == RUNNABLE) {
         // became runnable
-        _rb_insert(&this->schinfo.rb_tree_node, &sched_rb_tree, cmp);
+        int err = _rb_insert(&this->schinfo.rb_tree_node, &sched_rb_tree, cmp);
+        if (err) {
+            PANIC();
+        }
     } else if (old_state == RUNNABLE && new_state != RUNNABLE) {
         _rb_erase(&this->schinfo.rb_tree_node, &sched_rb_tree);
     }
