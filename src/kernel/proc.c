@@ -286,7 +286,7 @@ int kill(int pid)
 
     if (victim != NULL) {
         victim->killed = true;
-        activate_proc(victim);
+        alert_proc(victim);
         return 0;
     }
     return -1;

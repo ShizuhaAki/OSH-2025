@@ -115,6 +115,10 @@ bool _activate_proc(Proc *p, bool onalert)
     debugk("activate proc %d\n", p->pid);
     acquire_sched_lock();
 
+    if (p->state == DEEPSLEEPING && onalert) {
+        return false;
+    }
+
     switch (p->state) {
     case RUNNING:
     case RUNNABLE:
@@ -124,6 +128,7 @@ bool _activate_proc(Proc *p, bool onalert)
         release_sched_lock();
         return false;
 
+    case DEEPSLEEPING:
     case SLEEPING:
     case UNUSED:
         debugk("activate proc %d: set to runnable\n", p->pid);

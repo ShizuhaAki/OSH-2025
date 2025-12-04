@@ -28,9 +28,9 @@ NO_RETURN void kernel_entry()
 {
     printk("Hello world! (Core %lld)\n", cpuid());
     // kalloc_test();
-    // proc_test();
-    // vm_test();
-    // user_proc_test();
+    proc_test();
+    vm_test();
+    user_proc_test();
     io_test();
 
     /* LAB 4 TODO 3 BEGIN */

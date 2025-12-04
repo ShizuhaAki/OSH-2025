@@ -72,10 +72,7 @@ struct {
     usize num_pending;
 
     Semaphore begin_sem; // to block begin_op during checkpointing
-    Semaphore end_sem; // to notify end_op checkpoint is done
 } log;
-
-static Semaphore evict_sem;
 
 // read the content from disk.
 static INLINE void device_read(Block *block)
@@ -198,10 +195,6 @@ static void cache_release(Block *block)
     acquire_spinlock(&lock);
     block->acquired = false;
     block->pin_count--;
-    if (block->pin_count == 0 && !block->pinned) {
-        // evictable now
-        post_all_sem(&evict_sem);
-    }
     release_spinlock(&lock);
 }
 
@@ -270,14 +263,11 @@ void init_bcache(const SuperBlock *_sblock, const BlockDevice *_device)
     init_spinlock(&lock);
     init_list_node(&head);
     init_rc(&cnt_blocks);
-    init_sem(&evict_sem, 0);
 
     init_spinlock(&log.lock);
     log.checkpointing = false;
     log.num_pending = 0;
     init_sem(&log.begin_sem, 0);
-    init_sem(&log.end_sem, 0);
-
     read_header();
     commit_data();
 }
