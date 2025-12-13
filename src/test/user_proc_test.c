@@ -15,9 +15,11 @@ void vm_test()
 {
     printk("vm_test\n");
     static void *p[100000];
+    debugk("created\n");
     extern RefCount kalloc_page_cnt;
     struct pgdir pg;
     int p0 = kalloc_page_cnt.count;
+    debugk("will call init_pgdir......");
     init_pgdir(&pg);
     for (u64 i = 0; i < 100000; i++) {
         p[i] = kalloc_page();
@@ -34,6 +36,7 @@ void vm_test()
     attach_pgdir(&pg);
     for (u64 i = 0; i < 100000; i++)
         kfree_page(p[i]);
+    debugk("kalloc page count is %lld, p0 is %d\n", kalloc_page_cnt.count, p0);
     ASSERT(kalloc_page_cnt.count == p0);
     printk("vm_test PASS\n");
 }
@@ -74,8 +77,11 @@ void user_proc_test()
 
         // TODO: setup the user context
         // 1. set x0 = i
+        p->ucontext->x[0] = i;
         // 2. set elr = EXTMEM
+        p->ucontext->elr = EXTMEM;
         // 3. set spsr = 0
+        p->ucontext->spsr = 0;
 
         pids[i] = start_proc(p, trap_return, 0);
         printk("pid[%d] = %d\n", i, pids[i]);
@@ -84,6 +90,7 @@ void user_proc_test()
     printk("done\n");
     for (int i = 0; i < 22; i++)
         ASSERT(kill(pids[i]) == 0);
+    printk("kill issue OK");
     for (int i = 0; i < 22; i++) {
         int code;
         int pid = wait(&code);

@@ -17,8 +17,27 @@ void syscall_entry(UserContext *context)
 {
     // TODO
     // Invoke syscall_table[id] with args and set the return value.
-    // id is stored in x8. args are stored in x0-x5. return value is stored in x0.
-    // be sure to check the range of id. if id >= NR_SYSCALL, panic.
+
+    // be sure to check the range of id.
+    // id is stored in x8.
+    u64 id = context->x[8];
+    u64 ret = 0;
+
+    // if id >= NR_SYSCALL, panic.
+    if (id >= NR_SYSCALL) {
+        errk("got syscall ID %llu, but NR_SYSCALL is %d\n", id, NR_SYSCALL);
+        PANIC();
+    }
+
+    else if (syscall_table[id] != NULL) {
+        // args are stored in x0-x5.
+        ret = ((u64(*)(u64, u64, u64, u64, u64, u64))syscall_table[id])(
+                context->x[0], context->x[1], context->x[2], context->x[3],
+                context->x[4], context->x[5]);
+
+        // return value is stored in x0.
+        context->x[0] = ret;
+    }
 }
 
-#pragma GCC diagnostic pop
+// #pragma GCC diagnostic pop
