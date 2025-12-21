@@ -119,5 +119,6 @@ NO_INLINE NO_RETURN void _panic(const char *, int);
 #define index(s, c) (strchr((s), (c)))
 #endif
 
-#define IF_SET(p) if (((p)) != NULL)
-#define IF_UNSET(p) if (((p)) == NULL)
+// These are for semantically checking for pointer set/unset
+#define IF_SET(p) if ((p) != NULL)
+#define IF_UNSET(p) if ((p) == NULL)
