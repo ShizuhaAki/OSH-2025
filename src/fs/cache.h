@@ -57,6 +57,8 @@ typedef struct {
      */
     bool pinned;
 
+    int pin_count;
+
     /**
         @brief the sleep lock protecting `valid` and `data`.
      */

@@ -1,3 +1,5 @@
+#include "common/buf.h"
+#include "driver/virtio.h"
 #include <aarch64/intrinsic.h>
 #include <kernel/cpu.h>
 #include <kernel/printk.h>
@@ -33,7 +35,18 @@ NO_RETURN void kernel_entry()
     // io_test();
 
     /* LAB 4 TODO 3 BEGIN */
-    
+    Buf buf;
+    buf.block_no = 0;
+    buf.flags = 0;
+
+    virtio_blk_rw(&buf);
+
+    u32* LBA = (u32*)(buf.data + 0x1CE + 0x8);
+    u32* sectors = (u32*)(buf.data + 0x1CE + 0xC);
+
+    // note: using printk instead of debugk-serie macros to avoid unused var
+    printk("LBA of partition 2 is %u. \n", *LBA);
+    printk("Number of sectors of partition 2 is %u. \n", *sectors);
     /* LAB 4 TODO 3 END */
 
     /**
