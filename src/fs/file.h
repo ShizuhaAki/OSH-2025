@@ -36,7 +36,7 @@ struct ftable {
 
 struct oftable {
     SpinLock lock;
-    File file[NFILE];
+    File* file[NFILE];
 };
 
 // initialize the global file table.

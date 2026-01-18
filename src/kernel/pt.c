@@ -53,7 +53,7 @@ static PTEntriesPtr dfs_access_page(PTEntriesPtr pt, int level, u64 va,
 // Return Kernel Address.
 PTEntriesPtr get_pte(struct pgdir *pgdir, u64 va, bool alloc)
 {
-    if (UNSET(pgdir->pt)) {
+    if (pgdir->pt == NULL) {
         if (!alloc)
             return NULL;
         pgdir->pt = kalloc_page();
@@ -75,13 +75,13 @@ static void dfs_free_page(PTEntriesPtr p, int dep)
         return;
     }
 
-    if (UNSET(p)) {
+    if (p == NULL) {
         kfree_page(p);
         return;
     }
 
     for (int i = 0; i < N_PTE_PER_TABLE; i++) {
-        if (SET(p[i])) {
+        if (p[i] != NULL) {
             PTEntriesPtr q = GET_PTEPTR(p[i]);
             dfs_free_page(q, dep + 1);
             p[i] = NULL;
@@ -97,7 +97,7 @@ static void dfs_free_page(PTEntriesPtr p, int dep)
 // note: actual implementation in dfs_free_page
 void free_pgdir(struct pgdir *pgdir)
 {
-    if (UNSET(pgdir->pt))
+    if (pgdir->pt == NULL)
         return;
     dfs_free_page(pgdir->pt, 0);
     pgdir->pt = NULL;
@@ -106,7 +106,7 @@ void free_pgdir(struct pgdir *pgdir)
 void attach_pgdir(struct pgdir *pgdir)
 {
     extern PTEntries invalid_pt;
-    if (SET(pgdir->pt))
+    if (pgdir->pt != NULL)
         arch_set_ttbr0(K2P(pgdir->pt));
     else
         arch_set_ttbr0(K2P(&invalid_pt));

@@ -213,7 +213,7 @@ static Inode *inode_get(usize inode_no)
     ASSERT(inode_no < sblock->num_inodes);
     acquire_spinlock(&lock);
     Inode *inode = find_inode(inode_no);
-    if (SET(inode)) {
+    if (inode != NULL) {
         increment_rc(&inode->rc);
         release_spinlock(&lock);
         return inode;
@@ -320,7 +320,7 @@ static usize inode_map(OpContext *ctx, Inode *inode, usize offset,
     if (offset < BLOCK_SIZE * INODE_NUM_DIRECT) {
         u32 block_index = offset / BLOCK_SIZE;
         if (inode->entry.addrs[block_index] == 0) {
-            if (UNSET(ctx)) {
+            if (ctx == NULL) {
                 // printk("(warn) denied attempt to mutate inodes without providing a ctk");
                 return 0;
             }
@@ -332,7 +332,7 @@ static usize inode_map(OpContext *ctx, Inode *inode, usize offset,
     usize indirect_offset = offset - BLOCK_SIZE * INODE_NUM_DIRECT;
     if (indirect_offset < BLOCK_SIZE * INODE_NUM_INDIRECT) {
         if (inode->entry.indirect == 0) {
-            if (UNSET(ctx)) {
+            if (ctx == NULL) {
                 // printk("(warn)denied attempt to mutate inodes without providing a ctk");
                 return 0;
             }
@@ -343,7 +343,7 @@ static usize inode_map(OpContext *ctx, Inode *inode, usize offset,
         u32 indirect_block_index = indirect_offset / BLOCK_SIZE;
         u32 *indirect_addrs = get_addrs(indirect_block);
         if (indirect_addrs[indirect_block_index] == 0) {
-            if (UNSET(ctx)) {
+            if (ctx == NULL) {
                 // printk("(warn) denied attempt to mutate inodes without providing a ctk");
                 return 0;
             }

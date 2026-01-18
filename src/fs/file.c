@@ -116,7 +116,7 @@ isize file_read(struct file *f, char *addr, isize n)
         break;
     
     case FD_INODE:
-        ASSERT(SET(f->ip));
+        ASSERT(f->ip != NULL);
         inodes.lock(f->ip);
         usize did_read = inodes.read(f->ip, (u8*)addr, f->off, n);
         f->off += did_read;
@@ -144,7 +144,7 @@ isize file_write(struct file *f, char *addr, isize n)
         break;
     
     case FD_INODE:
-        ASSERT(SET(f->ip));
+        ASSERT(f->ip != NULL);
         isize maxbytes = (OP_MAX_NUM_BLOCKS - 1 - 1 - 2) / 2 * BLOCK_SIZE;
         OpContext ctx;
         for (isize i = 0; i < n; ) {

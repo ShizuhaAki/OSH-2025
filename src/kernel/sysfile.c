@@ -4,6 +4,8 @@
 // user code, and calls into file.c and fs.c.
 //
 
+#include "fs/cache.h"
+#include "fs/defines.h"
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -122,9 +124,10 @@ define_syscall(writev, int fd, struct iovec *iov, int iovcnt)
 
 define_syscall(close, int fd)
 {
-    /* (Final) TODO BEGIN */
-    
-    /* (Final) TODO END */
+    File* fh = fd2file(fd);
+    if (fh == NULL) return -1;
+    thisproc()->oftable.file[fd] = 0;
+    file_close(fh);
     return 0;
 }
 
@@ -368,14 +371,28 @@ define_syscall(mknodat, int dirfd, const char *path, mode_t mode, dev_t dev)
 
 define_syscall(chdir, const char *path)
 {
-    /**
-     * (Final) TODO BEGIN 
-     * 
-     * Change the cwd (current working dictionary) of current process to 'path'.
-     * You may need to do some validations.
-     */
-    
-    /* (Final) TODO END */
+    OpContext ctx;
+    bcache.begin_op(&ctx);
+    Inode* cur = namei(path, &ctx);
+    if (cur == NULL) {
+        bcache.end_op(&ctx);
+        return -1;
+    }
+    inodes.lock(cur);
+    InodeType type = cur->entry.type;
+
+    if (type != INODE_DIRECTORY) {
+        inodes.put(&ctx, cur);
+        inodes.unlock(cur);
+        bcache.end_op(&ctx);
+        return -1;
+    }
+
+    inodes.put(&ctx, cur);
+    inodes.unlock(cur);
+    bcache.end_op(&ctx);
+    thisproc()->cwd = cur;
+    return 0;
 }
 
 define_syscall(pipe2, int pipefd[2], int flags)

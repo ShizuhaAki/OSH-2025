@@ -142,7 +142,7 @@ static Block *find_evictable_block(void)
 static void cache_evict(void)
 {
     Block *victim = find_evictable_block();
-    if (SET(victim)) {
+    if (victim != NULL) {
         _detach_from_list(&victim->node);
         decrement_rc(&cnt_blocks);
         kfree(victim);
@@ -154,14 +154,14 @@ static Block *cache_acquire(usize block_no)
 {
     acquire_spinlock(&lock);
     Block *block = find_block(block_no);
-    if (UNSET(block)) {
+    if (block == NULL) {
         if (get_num_cached_blocks() >= EVICTION_THRESHOLD) {
             // evict!!
             cache_evict();
         }
 
         block = (Block *)kalloc(sizeof(Block));
-        if (UNSET(block)) {
+        if (block == NULL) {
             return NULL;
         }
         init_block(block);
