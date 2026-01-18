@@ -107,18 +107,20 @@ NO_INLINE NO_RETURN void _panic(const char *, int);
 #define HI(addr) (u32)(((addr) >> 32) & 0xffffffff)
 #define REG(addr) (*(volatile u32 *)(u64)(addr))
 
+#if 0
 #ifndef bzero
-#define bzero(b, len) (memset((b), 0, (len)))
+#define bzero(b, len) memset((b), 0, (len))
 #endif
 
 #ifndef bcopy
-#define bcopy(src, dst, n) (memmove((dst), (src), (n)))
+#define bcopy(src, dst, n) memmove((dst), (src), (n))
 #endif
 
 #ifndef index
-#define index(s, c) (strchr((s), (c)))
+#define index(s, c) strchr((s), (c))
+#endif
 #endif
 
 // These are for semantically checking for pointer set/unset
-#define IF_SET(p) if ((p) != NULL)
-#define IF_UNSET(p) if ((p) == NULL)
+#define SET(p) ((p) != NULL)
+#define UNSET(p) ((p) == NULL)

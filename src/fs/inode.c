@@ -4,10 +4,12 @@
 #include "common/sem.h"
 #include "common/spinlock.h"
 #include "fs/defines.h"
+#include "kernel/sched.h"
 #include <common/string.h>
 #include <fs/inode.h>
 #include <kernel/mem.h>
 #include <kernel/printk.h>
+#include <sys/stat.h>
 
 /**
     @brief the private reference to the super block.
@@ -211,7 +213,7 @@ static Inode *inode_get(usize inode_no)
     ASSERT(inode_no < sblock->num_inodes);
     acquire_spinlock(&lock);
     Inode *inode = find_inode(inode_no);
-    IF_SET (inode) {
+    if (SET(inode)) {
         increment_rc(&inode->rc);
         release_spinlock(&lock);
         return inode;
@@ -318,8 +320,7 @@ static usize inode_map(OpContext *ctx, Inode *inode, usize offset,
     if (offset < BLOCK_SIZE * INODE_NUM_DIRECT) {
         u32 block_index = offset / BLOCK_SIZE;
         if (inode->entry.addrs[block_index] == 0) {
-            IF_UNSET(ctx)
-            {
+            if (UNSET(ctx)) {
                 // printk("(warn) denied attempt to mutate inodes without providing a ctk");
                 return 0;
             }
@@ -331,8 +332,7 @@ static usize inode_map(OpContext *ctx, Inode *inode, usize offset,
     usize indirect_offset = offset - BLOCK_SIZE * INODE_NUM_DIRECT;
     if (indirect_offset < BLOCK_SIZE * INODE_NUM_INDIRECT) {
         if (inode->entry.indirect == 0) {
-            IF_UNSET(ctx)
-            {
+            if (UNSET(ctx)) {
                 // printk("(warn)denied attempt to mutate inodes without providing a ctk");
                 return 0;
             }
@@ -343,8 +343,7 @@ static usize inode_map(OpContext *ctx, Inode *inode, usize offset,
         u32 indirect_block_index = indirect_offset / BLOCK_SIZE;
         u32 *indirect_addrs = get_addrs(indirect_block);
         if (indirect_addrs[indirect_block_index] == 0) {
-            IF_UNSET(ctx)
-            {
+            if (UNSET(ctx)) {
                 // printk("(warn) denied attempt to mutate inodes without providing a ctk");
                 return 0;
             }
@@ -436,8 +435,7 @@ static usize inode_lookup(Inode *inode, const char *name, usize *index)
     u8 raw_entry[sizeof(DirEntry)];
     DirEntry dir_entry;
     for (usize i = 0; i < entry->num_bytes; i += sizeof(DirEntry)) {
-        usize read_size =
-                inode_read(inode, raw_entry, i, sizeof(DirEntry));
+        usize read_size = inode_read(inode, raw_entry, i, sizeof(DirEntry));
         if (read_size != sizeof(DirEntry)) {
             continue;
         }
@@ -478,8 +476,8 @@ static usize inode_insert(OpContext *ctx, Inode *inode, const char *name,
 
     for (; entry_offset < inode->entry.num_bytes;
          entry_offset += sizeof(DirEntry)) {
-        usize read_size = inode_read(inode, raw_entry, entry_offset,
-                                     sizeof(DirEntry));
+        usize read_size =
+                inode_read(inode, raw_entry, entry_offset, sizeof(DirEntry));
         ASSERT(read_size == sizeof(DirEntry));
         dirent_deserialize(&dir_entry, raw_entry);
 
@@ -506,8 +504,8 @@ static void inode_remove(OpContext *ctx, Inode *inode, usize index)
 
     DirEntry dir_entry;
     u8 raw_entry[sizeof(DirEntry)];
-    usize read_size = inode_read(inode, raw_entry,
-                                 index * sizeof(DirEntry), sizeof(DirEntry));
+    usize read_size = inode_read(inode, raw_entry, index * sizeof(DirEntry),
+                                 sizeof(DirEntry));
     ASSERT(read_size == sizeof(DirEntry));
     dirent_deserialize(&dir_entry, raw_entry);
 
@@ -549,8 +547,9 @@ InodeTree inodes = {
     skipelem("a", name) = "", setting name = "a",
     skipelem("", name) = skipelem("////", name) = NULL, not setting name.
  */
-static const char* skipelem(const char* path, char* name) {
-    const char* s;
+static const char *skipelem(const char *path, char *name)
+{
+    const char *s;
     int len;
 
     while (*path == '/')
@@ -591,22 +590,57 @@ static const char* skipelem(const char* path, char* name) {
     namex("/a/b", true, name) = inode of a, setting name = "b",
     namex("/", true, name) = NULL (because "/" has no parent!)
  */
-static Inode* namex(const char* path,
-                    bool nameiparent,
-                    char* name,
-                    OpContext* ctx) {
+static Inode *namex(const char *path, bool nameiparent, char *name,
+                    OpContext *ctx)
+{
     /* (Final) TODO BEGIN */
-    
-    /* (Final) TODO END */
-    return 0;
+    Inode *cur, *nxt;
+    if (path[0] == '/') {
+        cur = inodes.share(inodes.root);
+    } else {
+        cur = inodes.share(thisproc()->cwd);    // relative path
+    }
+
+    for (path = skipelem(path, name); path; path = skipelem(path, name)) {
+        inodes.lock(cur);
+        if (cur->entry.type != INODE_DIRECTORY) {
+            inodes.unlock(cur);
+            inodes.put(ctx, cur);
+            errk("namex encountered something that is not a path\n");
+            return NULL;
+        }
+        if (nameiparent && *path == '\0') {
+            inodes.unlock(cur);
+            return cur;
+        }
+        int nxtno = inodes.lookup(cur, name, NULL);
+        if (nxtno == 0) {
+            inodes.unlock(cur);
+            inodes.put(ctx, cur);
+            errk("cannot reach next hop %s\n", name);
+            return NULL;
+        }
+        nxt = inode_get(nxtno);
+        inodes.unlock(cur);
+        inodes.put(ctx, cur);
+        cur = nxt;
+    }
+
+    if (nameiparent) {
+        inodes.put(ctx, cur);
+        return NULL;
+    }
+    return cur;
 }
 
-Inode* namei(const char* path, OpContext* ctx) {
+Inode *namei(const char *path, OpContext *ctx)
+{
     char name[FILE_NAME_MAX_LENGTH];
     return namex(path, false, name, ctx);
 }
 
-Inode* nameiparent(const char* path, char* name, OpContext* ctx) {
+Inode *nameiparent(const char *path, char *name, OpContext *ctx)
+{
     return namex(path, true, name, ctx);
 }
 
@@ -615,22 +649,23 @@ Inode* nameiparent(const char* path, char* name, OpContext* ctx) {
     
     @note the caller must hold the lock of `ip`.
  */
-void stati(Inode* ip, struct stat* st) {
+void stati(Inode *ip, struct stat *st)
+{
     st->st_dev = 1;
     st->st_ino = ip->inode_no;
     st->st_nlink = ip->entry.num_links;
     st->st_size = ip->entry.num_bytes;
     switch (ip->entry.type) {
-        case INODE_REGULAR:
-            st->st_mode = S_IFREG;
-            break;
-        case INODE_DIRECTORY:
-            st->st_mode = S_IFDIR;
-            break;
-        case INODE_DEVICE:
-            st->st_mode = 0;
-            break;
-        default:
-            PANIC();
+    case INODE_REGULAR:
+        st->st_mode = S_IFREG;
+        break;
+    case INODE_DIRECTORY:
+        st->st_mode = S_IFDIR;
+        break;
+    case INODE_DEVICE:
+        st->st_mode = 0;
+        break;
+    default:
+        PANIC();
     }
 }

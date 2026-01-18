@@ -1,11 +1,11 @@
 #pragma once
 
+#include "fs/cache.h"
 #include <common/defines.h>
 #include <common/sem.h>
 #include <fs/defines.h>
 #include <fs/fs.h>
 #include <fs/inode.h>
-#include <sys/stat.h>
 #include <common/list.h>
 
 // maximum number of open files in the whole system.
@@ -30,17 +30,17 @@ typedef struct file {
 } File;
 
 struct ftable {
-    // TODO: table of file objects in the system
-
-    // Note: you may need a lock to prevent concurrent access to the table!
+    SpinLock lock;
+    File file[NFILE];
 };
 
 struct oftable {
-    // TODO: table of opened file descriptors in a process
+    SpinLock lock;
+    File file[NFILE];
 };
 
 // initialize the global file table.
-void init_ftable();
+void init_ftable(BlockCache*);
 // initialize the opened file table for a process.
 void init_oftable(struct oftable*);
 

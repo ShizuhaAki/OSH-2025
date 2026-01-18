@@ -179,13 +179,12 @@ static Proc *pick_next()
     if (panic_flag) {
         goto idle;
     }
-    IF_UNSET(sched_rb_tree.rb_node)
-    {
-       goto idle;
+    if (UNSET(sched_rb_tree.rb_node)) {
+        goto idle;
     }
 
     rb_node node = _rb_first(&sched_rb_tree);
-    IF_SET (node) {
+    if (SET(node)) {
         return container_of(node, Proc, schinfo.rb_tree_node);
     }
 idle:

@@ -1,4 +1,5 @@
 #pragma once
+#include <sys/stat.h>
 #include <common/list.h>
 #include <common/rc.h>
 #include <common/spinlock.h>

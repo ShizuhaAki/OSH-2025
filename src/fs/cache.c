@@ -142,7 +142,7 @@ static Block *find_evictable_block(void)
 static void cache_evict(void)
 {
     Block *victim = find_evictable_block();
-    IF_SET (victim) {
+    if (SET(victim)) {
         _detach_from_list(&victim->node);
         decrement_rc(&cnt_blocks);
         kfree(victim);
@@ -154,16 +154,14 @@ static Block *cache_acquire(usize block_no)
 {
     acquire_spinlock(&lock);
     Block *block = find_block(block_no);
-    IF_UNSET(block)
-    {
+    if (UNSET(block)) {
         if (get_num_cached_blocks() >= EVICTION_THRESHOLD) {
             // evict!!
             cache_evict();
         }
 
         block = (Block *)kalloc(sizeof(Block));
-        IF_UNSET(block)
-        {
+        if (UNSET(block)) {
             return NULL;
         }
         init_block(block);
@@ -175,7 +173,6 @@ static Block *cache_acquire(usize block_no)
         increment_rc(&cnt_blocks);
         _insert_into_list(&head, &block->node);
     }
-
 
     block->pin_count++;
     release_spinlock(&lock);
@@ -216,13 +213,13 @@ static void cache_sync(OpContext *ctx, Block *block)
     // new block: now must check rm
     if (ctx->rm == 0) {
         release_spinlock(&log.lock);
-        PANIC();     // overflow
+        PANIC(); // overflow
     }
 
     // check log capacity
     if (header.num_blocks == LOG_MAX_SIZE) {
         release_spinlock(&log.lock);
-        PANIC();     // log full
+        PANIC(); // log full
     }
     header.block_no[header.num_blocks++] = block->block_no;
     block->pinned = 1;
@@ -233,7 +230,7 @@ static void cache_sync(OpContext *ctx, Block *block)
 static void commit_data()
 {
     for (usize i = 0; i < header.num_blocks; i++) {
-        usize log_no  = sblock->log_start + 1 + i;
+        usize log_no = sblock->log_start + 1 + i;
         usize home_no = header.block_no[i];
 
         Block temp;
@@ -291,15 +288,13 @@ static void cache_begin_op(OpContext *ctx)
     release_spinlock(&log.lock);
 }
 
-
-
 // see `cache.h`.
 static void cache_end_op(OpContext *ctx)
 {
     acquire_spinlock(&log.lock);
     log.num_pending--;
-    bool need_checkpoint =
-        (log.num_pending == 0) || (header.num_blocks == LOG_MAX_SIZE);
+    bool need_checkpoint = (log.num_pending == 0) ||
+                           (header.num_blocks == LOG_MAX_SIZE);
     if (!need_checkpoint) {
         post_all_sem(&log.begin_sem);
         release_spinlock(&log.lock);
@@ -312,7 +307,7 @@ static void cache_end_op(OpContext *ctx)
     // 1. Write dirty blocks to log area
     for (usize i = 0; i < header.num_blocks; i++) {
         usize home_no = header.block_no[i];
-        usize log_no  = sblock->log_start + i + 1;
+        usize log_no = sblock->log_start + i + 1;
 
         Block *b = cache_acquire(home_no);
         Block temp;

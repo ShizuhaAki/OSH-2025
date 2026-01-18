@@ -2,6 +2,7 @@
 #include <common/string.h>
 #include <kernel/mem.h>
 #include <kernel/pt.h>
+#include <kernel/printk.h>
 
 // helper macros
 #define PAGE_VALID(x) (x & PTE_VALID)
@@ -52,10 +53,13 @@ static PTEntriesPtr dfs_access_page(PTEntriesPtr pt, int level, u64 va,
 // Return Kernel Address.
 PTEntriesPtr get_pte(struct pgdir *pgdir, u64 va, bool alloc)
 {
-    // TODO:
-    // Return a pointer to the PTE (Page Table Entry) for virtual address 'va'
-    // If the entry not exists (NEEDN'T BE VALID), allocate it if alloc=true, or return NULL if false.
-    // THIS ROUTINUE GETS THE PTE, NOT THE PAGE DESCRIBED BY PTE.
+    if (UNSET(pgdir->pt)) {
+        if (!alloc)
+            return NULL;
+        pgdir->pt = kalloc_page();
+        memset(pgdir->pt, 0, PAGE_SIZE);
+    }
+    return dfs_access_page(pgdir->pt, 0, va, alloc);
 }
 
 void init_pgdir(struct pgdir *pgdir)
@@ -71,14 +75,13 @@ static void dfs_free_page(PTEntriesPtr p, int dep)
         return;
     }
 
-    IF_UNSET(p)
-    {
+    if (UNSET(p)) {
         kfree_page(p);
         return;
     }
 
     for (int i = 0; i < N_PTE_PER_TABLE; i++) {
-        IF_SET (p[i]) {
+        if (SET(p[i])) {
             PTEntriesPtr q = GET_PTEPTR(p[i]);
             dfs_free_page(q, dep + 1);
             p[i] = NULL;
@@ -94,8 +97,8 @@ static void dfs_free_page(PTEntriesPtr p, int dep)
 // note: actual implementation in dfs_free_page
 void free_pgdir(struct pgdir *pgdir)
 {
-    IF_UNSET(pgdir->pt)
-    return;
+    if (UNSET(pgdir->pt))
+        return;
     dfs_free_page(pgdir->pt, 0);
     pgdir->pt = NULL;
 }
@@ -103,7 +106,7 @@ void free_pgdir(struct pgdir *pgdir)
 void attach_pgdir(struct pgdir *pgdir)
 {
     extern PTEntries invalid_pt;
-    IF_SET (pgdir->pt)
+    if (SET(pgdir->pt))
         arch_set_ttbr0(K2P(pgdir->pt));
     else
         arch_set_ttbr0(K2P(&invalid_pt));
