@@ -6,6 +6,7 @@
 
 #include "fs/cache.h"
 #include "fs/defines.h"
+#include "limits.h"
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -38,9 +39,14 @@ struct iovec {
  */
 static struct file *fd2file(int fd)
 {
-    /* (Final) TODO BEGIN */
-    
-    /* (Final) TODO END */
+    if (fd >= NFILE || fd < 0) {
+        return NULL;
+    }    
+    File* file = thisproc()->oftable.file[fd];
+    if (file == NULL || file->type == FD_NONE) {
+        return NULL;
+    }
+    return file;
 }
 
 /*
@@ -49,9 +55,15 @@ static struct file *fd2file(int fd)
  */
 int fdalloc(struct file *f)
 {
-    /* (Final) TODO BEGIN */
-    
-    /* (Final) TODO END */
+    acquire_spinlock(&thisproc()->oftable.lock);
+    for (usize i = 0; i < NFILE; i++) {
+        if (thisproc()->oftable.file[i] == NULL) {
+            thisproc()->oftable.file[i] = f;
+            release_spinlock(&thisproc()->oftable.lock);
+            return i;
+        }
+    }
+    release_spinlock(&thisproc()->oftable.lock);
     return -1;
 }
 
@@ -68,14 +80,14 @@ define_syscall(mmap, void *addr, int length, int prot, int flags, int fd,
                int offset)
 {
     /* (Final) TODO BEGIN */
-    
+    PANIC();
     /* (Final) TODO END */
 }
 
 define_syscall(munmap, void *addr, size_t length)
 {
     /* (Final) TODO BEGIN */
-    
+    PANIC();
     /* (Final) TODO END */
 }
 
@@ -256,6 +268,8 @@ bad:
    allocate a new inode "/my/dir", but failed to create ".", you should free the
    inode "/my/dir" before return.
 
+    @note DOES NOT enter its own ctx, DOES lock its own inode
+
     @see `nameiparent` will find the parent directory of `path`.
 
     @return Inode* the created inode, or NULL if failed.
@@ -263,10 +277,72 @@ bad:
 Inode *create(const char *path, short type, short major, short minor,
               OpContext *ctx)
 {
-    /* (Final) TODO BEGIN */
-    
-    /* (Final) TODO END */
-    return 0;
+    Inode *cur, *fa;
+    char name[FILE_NAME_MAX_LENGTH];
+    fa = nameiparent(path, name, ctx);
+    if (fa == NULL) {
+        return NULL;
+    }
+    inodes.lock(fa);
+    usize curno = inodes.lookup(fa, name, NULL);
+    if (curno != 0) {
+        // case 1: inode exists, just return it
+        inodes.put(ctx, fa);
+        inodes.unlock(fa);
+        cur = inodes.get(curno);
+        inodes.lock(cur);
+        // we still need to check whether the type is valid
+        if (type == cur->entry.type) {
+            return cur;
+        }
+        inodes.unlock(cur);
+        inodes.put(ctx, cur);
+        return NULL;
+    } else {
+        curno = inodes.alloc(ctx, type);
+        if (curno == 0) {
+            errk("failed to allocate inode");
+            inodes.unlock(fa);
+            inodes.put(ctx, fa);
+            return NULL;
+        }
+        cur = inodes.get(curno);
+        inodes.lock(cur);
+        cur->entry.type = type;
+        cur->entry.major = major;
+        cur->entry.minor = minor;
+        cur->entry.num_links = 1;
+        inodes.sync(ctx, cur, true);
+
+        if (type == INODE_DIRECTORY) {
+            // create `.` and `..`
+            if (inodes.insert(ctx, cur, ".", cur->inode_no) < 0 || inodes.insert(ctx, cur, "..", fa->inode_no) < 0) {
+                errk("cannot create . or ..");
+                inodes.unlock(fa);
+                inodes.put(ctx, fa);
+                inodes.unlock(cur);
+                // we need to `clear` cur because we won't allocate anything meaningful
+                // if . and .. are not constructible
+                inodes.clear(ctx, cur);
+                inodes.put(ctx, cur);
+                return NULL;
+            }
+            fa->entry.num_links++;
+            inodes.sync(ctx, fa, true);
+        }
+
+        if (inodes.insert(ctx, fa, name, cur->inode_no) < 0) {
+            inodes.unlock(fa);
+            inodes.put(ctx, fa);
+            inodes.clear(ctx, cur);
+            inodes.unlock(cur);
+            inodes.put(ctx, cur);
+            return NULL;
+        }
+        inodes.unlock(fa);
+        inodes.put(ctx, fa);
+        return cur;
+    }
 }
 
 define_syscall(openat, int dirfd, const char *path, int omode)
@@ -399,6 +475,6 @@ define_syscall(pipe2, int pipefd[2], int flags)
 {
 
     /* (Final) TODO BEGIN */
-    
+    PANIC();
     /* (Final) TODO END */
 }

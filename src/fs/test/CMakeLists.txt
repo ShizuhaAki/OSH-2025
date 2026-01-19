@@ -11,7 +11,7 @@ include_directories(../..)
 
 set(compiler_warnings "-Wall -Wextra")
 set(compiler_flags "${compiler_warnings} \
-    -O1 -ftree-pre -g \
+    -O1 -g \
     -fno-omit-frame-pointer \
     -fsanitize=undefined \
     -fno-sanitize=alignment")
@@ -34,3 +34,6 @@ target_compile_options(fs PUBLIC "-fno-builtin")
 
 add_executable(file_test file_test.cpp)
 target_link_libraries(file_test fs mock pthread)
+
+add_executable(sysfile_test sysfile_test.cpp ../../kernel/sysfile.c)
+target_link_libraries(sysfile_test fs mock pthread)
