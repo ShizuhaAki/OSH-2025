@@ -1,3 +1,4 @@
+#include "common/defines.h"
 #include <kernel/syscall.h>
 #include <kernel/sched.h>
 #include <kernel/printk.h>
@@ -52,9 +53,17 @@ void syscall_entry(UserContext *context)
  * user process.
  */
 bool user_readable(const void *start, usize size) {
-    /* (Final) TODO BEGIN */
-
-    /* (Final) TODO END */
+    for (
+        ListNode* node = thisproc()->pgdir.section_head.next;
+        node != &thisproc()->pgdir.section_head;
+        node = node->next
+    ) {
+        struct section* sec = container_of(node, struct section, stnode);
+        if (sec->begin <= (u64)start && sec->end > (u64)start + size) {
+            return true;
+        } 
+    }
+    return false;
 }
 
 
@@ -63,9 +72,17 @@ bool user_readable(const void *start, usize size) {
  * the current user process.
  */
 bool user_writeable(const void *start, usize size) {
-    /* (Final) TODO Begin */
-
-    /* (Final) TODO End */
+   for (
+        ListNode* node = thisproc()->pgdir.section_head.next;
+        node != &thisproc()->pgdir.section_head;
+        node = node->next
+    ) {
+        struct section* sec = container_of(node, struct section, stnode);
+        if (sec->begin <= (u64)start && sec->end > (u64)start + size) {
+            return (sec->flags & (ST_RO)) == 0;
+        } 
+    }
+    return false;
 }
 
 /** 

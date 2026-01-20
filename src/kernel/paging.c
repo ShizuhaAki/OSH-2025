@@ -14,15 +14,11 @@
 
 
 void init_sections(ListNode *section_head) {
-    /* (Final) TODO BEGIN */
-
-    /* (Final) TODO END */
+    init_list_node(section_head);
 }
 
 void free_sections(struct pgdir *pd) {
-    /* (Final) TODO BEGIN */
-    
-    /* (Final) TODO END */
+    // TODO
 }
 
 u64 sbrk(i64 size) {
@@ -36,7 +32,7 @@ u64 sbrk(i64 size) {
      * Return the previous heap_end.
      */
 
-    
+    return 0;
     /* (Final) TODO END */
 }
 
@@ -54,7 +50,7 @@ int pgfault_handler(u64 iss) {
      * 3. Handle the page fault accordingly.
      * 4. Return to user code or kill the process.
      */
-
+    return -1;
     /* (Final) TODO END */
 }
 

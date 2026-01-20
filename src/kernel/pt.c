@@ -1,3 +1,4 @@
+#include "common/list.h"
 #include <aarch64/intrinsic.h>
 #include <common/string.h>
 #include <kernel/mem.h>
@@ -91,7 +92,6 @@ static void dfs_free_page(PTEntriesPtr p, int dep)
     kfree_page(p);
 }
 
-// TODO:
 // Free pages used by the page table. If pgdir->pt=NULL, do nothing.
 // DONT FREE PAGES DESCRIBED BY THE PAGE TABLE
 // note: actual implementation in dfs_free_page
@@ -119,9 +119,31 @@ void attach_pgdir(struct pgdir *pgdir)
  */
 void vmmap(struct pgdir *pd, u64 va, void *ka, u64 flags)
 {
-    /* (Final) TODO BEGIN */
+    ASSERT(va % PAGE_SIZE == 0);
+    ASSERT((u64)ka % PAGE_SIZE == 0);
 
-    /* (Final) TODO END */
+    PTEntriesPtr pte = get_pte(pd, va, true);
+
+    // Free the original page if there is one
+    if (PAGE_VALID(*pte)) {
+        void *old_page = (void *)P2K(PTE_ADDRESS(*pte));
+        kfree_page(old_page);
+    }
+
+    *pte = K2P(ka) | flags;
+
+    // Flush TLB to ensure CPU sees the new mapping
+    arch_tlbi_vmalle1is();
+}
+
+void copy_pgdir_eager(struct pgdir *src, struct pgdir *dst)
+{
+    if (src->pt == NULL) {
+        return;
+    }
+    foreach (node, &src->section_head) {
+        
+    }
 }
 
 /*

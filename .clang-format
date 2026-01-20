@@ -438,6 +438,7 @@ ForEachMacros:
   - "for_each_zone"
   - "for_each_zone_zonelist"
   - "for_each_zone_zonelist_nodemask"
+  - "foreach"
   - "func_for_each_insn"
   - "fwnode_for_each_available_child_node"
   - "fwnode_for_each_child_node"

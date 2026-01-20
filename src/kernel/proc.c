@@ -1,6 +1,7 @@
 #include "common/defines.h"
 #include "common/sem.h"
 #include "common/spinlock.h"
+#include "fs/inode.h"
 #include "kernel/pt.h"
 #include <kernel/proc.h>
 #include <kernel/mem.h>
@@ -19,7 +20,7 @@ static SpinLock proclock, pidlock;
 #define PID_MIN 1
 #define PID_MAX 32768
 static u8 pid_map[PID_MAX / 8];
-static int next_pid = PID_MIN; 
+static int next_pid = PID_MIN;
 
 void kernel_entry();
 void proc_entry();
@@ -182,7 +183,7 @@ int wait(int *exitcode)
     acquire_spinlock(&proclock);
     acquire_sched_lock();
     Proc *zombie_child = NULL;
-    _for_in_list(p, &this->children)
+    foreach (p, &this->children)
     {
         if (p == &this->children) {
             // placeholder node
@@ -223,7 +224,7 @@ NO_RETURN void exit(int code)
     this->exitcode = code;
     // 3. transfer children to the root_proc, and notify the root_proc if there is zombie
     int zombie_child_count = 0;
-    _for_in_list(p, &this->children)
+    foreach (p, &this->children)
     {
         if (p == &this->children) {
             continue;
@@ -264,7 +265,7 @@ static Proc *dfs_find_process(int pid, Proc *cur)
         // found
         return cur;
     }
-    _for_in_list(p, &cur->children)
+    foreach (p, &cur->children)
     {
         if (p == &cur->children)
             continue;
@@ -278,11 +279,17 @@ static Proc *dfs_find_process(int pid, Proc *cur)
 
 int kill(int pid)
 {
-    // TODO:
-    // Set the killed flag of the proc to true and return 0.
-    // Return -1 if the pid is invalid (proc not found).
-}
+    acquire_spinlock(&proclock);
+    Proc *victim = dfs_find_process(pid, &root_proc);
+    release_spinlock(&proclock);
 
+    if (victim != NULL) {
+        victim->killed = true;
+        alert_proc(victim);
+        return 0;
+    }
+    return -1;
+}
 /*
  * Create a new process copying p as the parent.
  * Sets up stack to return as if from system call.
@@ -290,16 +297,11 @@ int kill(int pid)
 void trap_return();
 int fork()
 {
-    /**
-     * (Final) TODO BEGIN
-     * 
-     * 1. Create a new child process.
-     * 2. Copy the parent's memory space.
-     * 3. Copy the parent's trapframe.
-     * 4. Set the parent of the new proc to the parent of the parent.
-     * 5. Set the state of the new proc to RUNNABLE.
-     * 6. Activate the new proc and return its pid.
-     */
+    Proc* parent = thisproc();
+    Proc* child = create_proc();
 
-    /* (Final) TODO END */
+    set_parent_to_this(child);
+    child->cwd = inodes.share(parent->cwd);
+    acquire_spinlock(&parent->pgdir.lock);
+    
 }
