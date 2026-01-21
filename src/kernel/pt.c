@@ -1,4 +1,7 @@
+#include "aarch64/mmu.h"
+#include "common/defines.h"
 #include "common/list.h"
+#include "kernel/paging.h"
 #include <aarch64/intrinsic.h>
 #include <common/string.h>
 #include <kernel/mem.h>
@@ -126,7 +129,7 @@ void vmmap(struct pgdir *pd, u64 va, void *ka, u64 flags)
 
     // Free the original page if there is one
     if (PAGE_VALID(*pte)) {
-        void *old_page = (void *)P2K(PTE_ADDRESS(*pte));
+        void *old_page = GET_PTEPTR(*pte);
         kfree_page(old_page);
     }
 
@@ -136,13 +139,57 @@ void vmmap(struct pgdir *pd, u64 va, void *ka, u64 flags)
     arch_tlbi_vmalle1is();
 }
 
+int vm_load_from_inode(struct pgdir *pd, u64 va, Inode *inode, usize offset,
+                       usize size)
+{
+    usize did_read = 0;
+    u64 vptr = va;
+    while (did_read < size) {
+        void *new_page = kalloc_page();
+        memset(new_page, 0, PAGE_SIZE);
+        u64 vbase = PAGE_BASE(vptr);
+        u64 voffset = vptr - vbase;
+        u32 should_read = MIN(PAGE_SIZE - voffset, size - did_read);
+        if (inodes.read(inode, (u8 *)new_page + voffset, offset, should_read) !=
+            should_read) {
+            errk("could not read");
+            return -1;
+        }
+        vmmap(pd, vbase, new_page, PTE_USER_DATA);
+        did_read += should_read;
+        offset += should_read;
+        vptr += should_read;
+    }
+    return 0;
+}
+
 void copy_pgdir_eager(struct pgdir *src, struct pgdir *dst)
 {
     if (src->pt == NULL) {
         return;
     }
     foreach (node, &src->section_head) {
-        
+        struct section *sec = container_of(node, struct section, stnode);
+        for (u64 page_base = PAGE_BASE(sec->begin); page_base < sec->end;
+             page_base += PAGE_SIZE) {
+            PTEntriesPtr src_pte = get_pte(src, page_base, false);
+
+            if (src_pte != NULL && PAGE_VALID(*src_pte)) {
+                void *new_page = kalloc_page();
+
+                if (new_page == NULL) {
+                    errk("failed to kalloc_page");
+                    PANIC();
+                }
+
+                void *src_page = (void *)GET_PTEPTR(*src_pte);
+
+                memcpy(new_page, src_page, PAGE_SIZE);
+
+                u64 flags = PTE_FLAGS(*src_pte);
+                vmmap(dst, page_base, new_page, flags);
+            }
+        }
     }
 }
 
@@ -153,7 +200,29 @@ void copy_pgdir_eager(struct pgdir *src, struct pgdir *dst)
  */
 int copyout(struct pgdir *pd, void *va, void *p, usize len)
 {
-    /* (Final) TODO BEGIN */
+    u64 vptr = (u64)va;
+    while (len > 0) {
+        u64 vbase = PAGE_BASE(vptr);
+        PTEntriesPtr pte = get_pte(pd, vbase, true);
+        if (pte == NULL) {
+            return -1;
+        }
+        if (!PAGE_VALID(*pte)) {
+            void *new_page = kalloc_page();
+            if (new_page == NULL) {
+                return -1;
+            }
+            *pte = K2P(new_page) | PTE_USER_DATA;
+            arch_tlbi_vmalle1is();
+        }
 
-    /* (Final) TODO END */
+        void *page = GET_PTEPTR(*pte);
+        usize voffset = vptr - vbase;
+        usize should_copy = MIN(PAGE_SIZE - voffset, len);
+        memcpy(page + voffset, p, should_copy);
+        len -= should_copy;
+        p += should_copy;
+        vptr += should_copy;
+    }
+    return 0;
 }
