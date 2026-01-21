@@ -1,3 +1,4 @@
+#include "fs/file.h"
 #include <aarch64/mmu.h>
 #include <common/defines.h>
 #include <common/list.h>
@@ -18,9 +19,19 @@ void init_sections(ListNode *section_head) {
 }
 
 void free_sections(struct pgdir *pd) {
-    // TODO
+    ListNode *node = pd->section_head.next;
+    while (node != &pd->section_head) {
+        struct section *sec = container_of(node, struct section, stnode);
+        ListNode *next = node->next;
+        if (sec->fp != NULL) {
+            // Close the file if it's file-backed
+            file_close(sec->fp);
+        }
+        kfree(sec);
+        node = next;
+    }
+    init_list_node(&pd->section_head);
 }
-
 u64 sbrk(i64 size) {
     /**
      * (Final) TODO BEGIN 
@@ -37,11 +48,6 @@ u64 sbrk(i64 size) {
 }
 
 int pgfault_handler(u64 iss) {
-    Proc *p = thisproc();
-    struct pgdir *pd = &p->pgdir;
-    u64 addr =
-            arch_get_far(); // Attempting to access this address caused the page fault
-
     /** 
      * (Final) TODO BEGIN
      * 
@@ -50,13 +56,29 @@ int pgfault_handler(u64 iss) {
      * 3. Handle the page fault accordingly.
      * 4. Return to user code or kill the process.
      */
+     debugk("ARGH! PAGE FAULT!");
     return -1;
     /* (Final) TODO END */
 }
 
 void copy_sections(ListNode *from_head, ListNode *to_head)
 {
-    /* (Final) TODO BEGIN */
+    foreach (node, from_head) {
+        struct section* from_sec = container_of(node, struct section, stnode);
+        struct section* to_sec = kalloc(sizeof(struct section));
+        to_sec->begin = from_sec->begin;
+        to_sec->end = from_sec->end;
+        to_sec->flags = from_sec->flags;
+        to_sec->fp = NULL;
 
-    /* (Final) TODO END */
+        if (from_sec->fp != NULL) {
+            to_sec->fp = file_dup(from_sec->fp);
+            to_sec->offset = from_sec->offset;
+            to_sec->length = from_sec->length;
+        }
+
+        _insert_into_list(to_head, &to_sec->stnode);
+    }
 }
+
+

@@ -11,6 +11,11 @@
 #define ST_DATA ST_FILE
 #define ST_BSS ST_FILE
 
+// stack related
+#define USER_STACK_TOP  0x00007ffffffff000UL
+#define STACK_PAGES     4
+#define ST_STACK (1 << 4)
+
 struct section {
     u64 flags;
     u64 begin;

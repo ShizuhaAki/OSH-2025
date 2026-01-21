@@ -44,14 +44,19 @@ static void timer_tick(struct timer *t)
 
 void init_sched()
 {
+    debugk("init_sched: line 1\n");
     init_spinlock(&schedlock);
+    debugk("init_sched: line 2\n");
     init_list_node(&ready_queue);
+    debugk("init_sched: line 3\n");
 
     for (int i = 0; i < NCPU; ++i) {
+        debugk("init_sched: CPU %d line A\n", i);
         Proc *idle = kalloc(sizeof(Proc));
         if (idle == NULL)
             PANIC();
 
+        debugk("init_sched: CPU %d line B\n", i);
         memset(idle, 0, sizeof(Proc));
         idle->idle = true;
         idle->state = RUNNING;
@@ -66,9 +71,11 @@ void init_sched()
         sched_timer[i].triggered = false;
         sched_timer[i].elapse = PLANCK_TIME;
         sched_timer[i].handler = timer_tick;
+        debugk("init_sched: CPU %d line C\n", i);
     }
-}
 
+    debugk("init_sched: done\n");
+}
 Proc *thisproc()
 {
     return cpus[cpuid()].sched.thisproc;

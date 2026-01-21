@@ -56,3 +56,5 @@ void init_block_device();
  * @return const SuperBlock* the global super block.
  */
 const SuperBlock *get_super_block();
+
+void set_fs_offset(u64 offset);

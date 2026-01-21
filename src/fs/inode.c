@@ -4,6 +4,7 @@
 #include "common/sem.h"
 #include "common/spinlock.h"
 #include "fs/defines.h"
+#include "kernel/console.h"
 #include "kernel/sched.h"
 #include <common/string.h>
 #include <fs/inode.h>
@@ -76,8 +77,8 @@ void init_inodes(const SuperBlock *_sblock, const BlockCache *_cache)
 
     if (ROOT_INODE_NO < sblock->num_inodes)
         inodes.root = inodes.get(ROOT_INODE_NO);
-    else
-        printk("(warn) init_inodes: no root inode.\n");
+    else{
+        debugk("(warn) init_inodes: no root inode.\n");}
 }
 
 // initialize in-memory inode.
@@ -93,7 +94,7 @@ static void init_inode(Inode *inode)
 // see `inode.h`.
 static usize inode_alloc(OpContext *ctx, InodeType type)
 {
-    // printk("entering: inode_alloc\n");
+    // debugk("entering: inode_alloc\n");
     ASSERT(type != INODE_INVALID);
     Block *inode_block = cache->acquire(to_block_no(1));
     for (usize i = 1; i < sblock->num_inodes; i++) {
@@ -108,7 +109,7 @@ static usize inode_alloc(OpContext *ctx, InodeType type)
             entry->type = type;
             cache->sync(ctx, inode_block);
             cache->release(inode_block);
-            // printk("inode_alloc: success, return: %llu\n", i);
+            // debugk("inode_alloc: success, return: %llu\n", i);
             return i;
         }
 
@@ -194,11 +195,11 @@ static void inode_sync(OpContext *ctx, Inode *inode, bool do_write)
 
 static Inode *find_inode(usize inode_no)
 {
-    // printk("entering: find_inode\n");
+    // debugk("entering: find_inode\n");
     for (ListNode *node = head.next; node != &head; node = node->next) {
         Inode *cur_inode = container_of(node, Inode, node);
         if (cur_inode->inode_no == inode_no) {
-            // printk("find_inode: found %llu\n", inode_no);
+            // debugk("find_inode: found %llu\n", inode_no);
             return cur_inode;
         }
     }
@@ -208,7 +209,7 @@ static Inode *find_inode(usize inode_no)
 // see `inode.h`.
 static Inode *inode_get(usize inode_no)
 {
-    // printk("entering: inode_get\n");
+    // debugk("entering: inode_get\n");
     ASSERT(inode_no > 0);
     ASSERT(inode_no < sblock->num_inodes);
     acquire_spinlock(&lock);
@@ -223,7 +224,7 @@ static Inode *inode_get(usize inode_no)
     inode->inode_no = inode_no;
     increment_rc(&inode->rc);
     _insert_into_list(&head, &inode->node);
-    // printk("leaving inode_get: found inode: %llu\n", inode->inode_no);
+    // debugk("leaving inode_get: found inode: %llu\n", inode->inode_no);
     release_spinlock(&lock);
     return inode;
 }
@@ -269,14 +270,14 @@ static void inode_put(OpContext *ctx, Inode *inode)
     if (!inode->valid) {
         inode_sync(ctx, inode, false);
     }
-    // printk("entering: inode_put %llu\n", inode->inode_no);
+    // debugk("entering: inode_put %llu\n", inode->inode_no);
     acquire_spinlock(&lock);
     decrement_rc(&inode->rc);
     if (inode->rc.count == 0) { // this checks for in-memory references
-        // printk("inode_put: rc is 0\n");
+        // debugk("inode_put: rc is 0\n");
         if (inode->entry.num_links ==
             0) { // this checks for references to the on-disk identity
-            // printk("inode_put: num_links is 0\n");
+            // debugk("inode_put: num_links is 0\n");
             inode_clear(ctx, inode);
             inode->entry.type = INODE_INVALID;
 
@@ -321,7 +322,7 @@ static usize inode_map(OpContext *ctx, Inode *inode, usize offset,
         u32 block_index = offset / BLOCK_SIZE;
         if (inode->entry.addrs[block_index] == 0) {
             if (ctx == NULL) {
-                // printk("(warn) denied attempt to mutate inodes without providing a ctk");
+                // debugk("(warn) denied attempt to mutate inodes without providing a ctk");
                 return 0;
             }
             inode->entry.addrs[block_index] = cache->alloc(ctx);
@@ -333,7 +334,7 @@ static usize inode_map(OpContext *ctx, Inode *inode, usize offset,
     if (indirect_offset < BLOCK_SIZE * INODE_NUM_INDIRECT) {
         if (inode->entry.indirect == 0) {
             if (ctx == NULL) {
-                // printk("(warn)denied attempt to mutate inodes without providing a ctk");
+                // debugk("(warn)denied attempt to mutate inodes without providing a ctk");
                 return 0;
             }
             inode->entry.indirect = cache->alloc(ctx);
@@ -344,7 +345,7 @@ static usize inode_map(OpContext *ctx, Inode *inode, usize offset,
         u32 *indirect_addrs = get_addrs(indirect_block);
         if (indirect_addrs[indirect_block_index] == 0) {
             if (ctx == NULL) {
-                // printk("(warn) denied attempt to mutate inodes without providing a ctk");
+                // debugk("(warn) denied attempt to mutate inodes without providing a ctk");
                 return 0;
             }
             indirect_addrs[indirect_block_index] = cache->alloc(ctx);
@@ -353,7 +354,7 @@ static usize inode_map(OpContext *ctx, Inode *inode, usize offset,
         cache->release(indirect_block);
         return indirect_addrs[indirect_block_index];
     }
-    // printk("(error) file to large");
+    // debugk("(error) file to large");
     return 0;
 }
 
@@ -374,7 +375,7 @@ static usize inode_rw(OpContext *ctx, Inode *inode, void *buf, usize offset,
             inode_sync(ctx, inode, true);
         }
         if (data_block_no == 0) {
-            // printk("(warn) cannot read/write (do_write = %d) inode at position %u\n", do_write, cur);
+            // debugk("(warn) cannot read/write (do_write = %d) inode at position %u\n", do_write, cur);
             return cur - offset;
         }
         Block *data_block = cache->acquire(data_block_no);
@@ -399,6 +400,9 @@ static usize inode_rw(OpContext *ctx, Inode *inode, void *buf, usize offset,
 static usize inode_read(Inode *inode, u8 *dest, usize offset, usize count)
 {
     InodeEntry *entry = &inode->entry;
+    if (entry->type == INODE_DEVICE) {
+        return console_read(inode, (char *)dest, count);
+    }
     if (count + offset > entry->num_bytes)
         count = entry->num_bytes - offset;
     usize end = offset + count;
@@ -413,6 +417,9 @@ static usize inode_write(OpContext *ctx, Inode *inode, u8 *src, usize offset,
                          usize count)
 {
     InodeEntry *entry = &inode->entry;
+    if (entry->type == INODE_DEVICE) {
+        return console_write(inode, (char *)src, count);
+    }
     usize end = offset + count;
     ASSERT(offset <= entry->num_bytes);
     ASSERT(end <= INODE_MAX_BYTES);
@@ -458,7 +465,7 @@ static usize inode_lookup(Inode *inode, const char *name, usize *index)
 }
 
 // see `inode.h`.
-static usize inode_insert(OpContext *ctx, Inode *inode, const char *name,
+static isize inode_insert(OpContext *ctx, Inode *inode, const char *name,
                           usize inode_no)
 {
     InodeEntry *entry = &inode->entry;
@@ -603,10 +610,17 @@ static Inode *namex(const char *path, bool nameiparent, char *name,
 
     for (path = skipelem(path, name); path; path = skipelem(path, name)) {
         inodes.lock(cur);
+
+        if (cur->entry.type == INODE_INVALID) {
+            inodes.unlock(cur);
+            inodes.put(ctx, cur);
+            errk("namex encountered an invalid inode (inode %llu)\n", cur->inode_no);
+            return NULL;
+        }
         if (cur->entry.type != INODE_DIRECTORY) {
             inodes.unlock(cur);
             inodes.put(ctx, cur);
-            errk("namex encountered something that is not a path\n");
+            errk("namex encountered something that is not a path -- it is %d\n", cur->entry.type);
             return NULL;
         }
         if (nameiparent && *path == '\0') {

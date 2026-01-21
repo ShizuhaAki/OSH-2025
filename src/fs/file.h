@@ -10,6 +10,7 @@
 
 // maximum number of open files in the whole system.
 #define NFILE 65536  
+#define NPROCFILE 128
 
 typedef struct file {
     // type of the file.
@@ -36,7 +37,7 @@ struct ftable {
 
 struct oftable {
     SpinLock lock;
-    File* file[NFILE];
+    File* file[NPROCFILE];
 };
 
 // initialize the global file table.

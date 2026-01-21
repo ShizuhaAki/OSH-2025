@@ -7,10 +7,24 @@
 #include <common/defines.h>
 #include <kernel/printk.h>
 
-void init_filesystem() {
+u64 fs_start;
+void init_filesystem()
+{
     init_block_device();
 
-    const SuperBlock* sblock = get_super_block();
+    u8 buffer[BLOCK_SIZE];
+    block_device.read(0, buffer);
+
+    u32 *lba_part_2 = (u32 *)&buffer[0x1CE + 0x8];
+    u32 *numsec_part_2 = (u32 *)&buffer[0x1CE + 0xC];
+
+    printk("LBA=%u, num sectors=%u\n", *lba_part_2, *numsec_part_2);
+
+    const SuperBlock *sblock = get_super_block();
+    fs_start = *lba_part_2;
+    set_fs_offset(fs_start);
+    block_device.read( 1, (u8 *)sblock);
+
     init_bcache(sblock, &block_device);
     init_inodes(sblock, &bcache);
     init_ftable(&bcache);

@@ -32,6 +32,7 @@ int main()
             printf("init: exec sh failed\n");
             exit(1);
         }
+        printf("init: if we reach here, we should have successfully forked and execved\n");
         while ((wpid = wait(NULL)) >= 0 && wpid != pid)
             printf("zombie!\n");
     }

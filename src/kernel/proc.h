@@ -11,8 +11,16 @@
 enum procstate { UNUSED, RUNNABLE, RUNNING, SLEEPING, DEEPSLEEPING, ZOMBIE };
 
 typedef struct UserContext {
-    u64 spsr, elr, lr, sp;
-    u64 x[18];
+    // SIMD register q0
+    __uint128_t q0;
+    // Reserved for user mode traps, not used now
+    u64 tpidr, sp;
+    // Special registers
+    u64 spsr, elr;
+    // x30, reserve 8 bytes for alignment
+    u64 lr, __reserved;
+    // General purpose registers, x0 ~ x29
+    u64 x[30];
 } UserContext;
 
 typedef struct KernelContext {
@@ -51,6 +59,6 @@ void init_proc(Proc *);
 WARN_RESULT Proc *create_proc();
 int start_proc(Proc *, void (*entry)(u64), u64 arg);
 NO_RETURN void exit(int code);
-WARN_RESULT int wait(int *exitcode);
+int wait(int *exitcode);
 WARN_RESULT int kill(int pid);
 WARN_RESULT int fork();

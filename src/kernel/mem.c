@@ -51,7 +51,7 @@ void *kalloc_page()
     QueueNode *queue_top = fetch_from_queue(&pages);
     if (queue_top == NULL) {
         release_spinlock(&mem_lock);
-        printk("kalloc_page: fail to alloc new page");
+        debugk("kalloc_page: fail to alloc new page");
         return NULL;
     }
     void *p = (void *)queue_top;
@@ -182,4 +182,17 @@ void kfree(void *ptr)
 
 void* get_zero_page() {
     return NULL;
+}
+
+u64 left_page_cnt()
+{
+    acquire_spinlock(&mem_lock);
+    u64 count = 0;
+    QueueNode *current = pages;
+    while (current != NULL) {
+        count++;
+        current = current->next;
+    }
+    release_spinlock(&mem_lock);
+    return count;
 }

@@ -36,18 +36,24 @@ void main()
         init_clock_handler();
 
         /* Initialize kernel memory allocator. */
+        debugk("before kinit\n");
         kinit();
 
         /* Initialize syscall. */
+        debugk("before init_syscall\n");
         init_syscall();
 
         /* Initialize sched. */
+        debugk("before init_sched\n");
         init_sched();
 
+        debugk("before virtio_init\n");
         virtio_init();
 
         /* Initialize kernel proc. */
+        debugk("before init_kproc\n");
         init_kproc();
+        debugk("after init_kproc\n");
 
         smp_init();
 

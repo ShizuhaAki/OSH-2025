@@ -16,10 +16,11 @@ set(CMAKE_EXE_LINKER_FLAGS "")
 
 # Add targets here if needed
 # Note: you need to add the new executable name to boot/CMakeLists.txt too! Check that
-set(bin_list cat echo init ls sh mkdir usertests mkfs mmaptest)
+set(bin_list cat echo init ls sh mkdir usertests mkfs mmaptest forktest)
 
 add_custom_target(user_bin
     DEPENDS ${bin_list})
 foreach(bin ${bin_list})
     add_executable(${bin} ${CMAKE_CURRENT_SOURCE_DIR}/${bin}/main.c)
+    add_dependencies(${bin} libc)  # Add this line to ensure libc is built first
 endforeach(bin)

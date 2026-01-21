@@ -100,6 +100,7 @@ define_syscall(dup, int fd)
     if (fd < 0)
         return -1;
     file_dup(f);
+    debugk("dup: duplicated fd, returning new fd=%d\n", fd);
     return fd;
 }
 
@@ -157,11 +158,11 @@ define_syscall(newfstatat, int dirfd, const char *path, struct stat *st,
     if (!user_strlen(path, 256) || !user_writeable(st, sizeof(*st)))
         return -1;
     if (dirfd != AT_FDCWD) {
-        printk("sys_fstatat: dirfd unimplemented\n");
+        debugk("sys_fstatat: dirfd unimplemented\n");
         return -1;
     }
     if (flags != 0) {
-        printk("sys_fstatat: flags unimplemented\n");
+        debugk("sys_fstatat: flags unimplemented\n");
         return -1;
     }
 
@@ -351,16 +352,20 @@ define_syscall(openat, int dirfd, const char *path, int omode)
     struct file *f;
     Inode *ip;
 
+    debugk("openat: path='%s', omode=0x%x\n", path, omode);
+
     if (!user_strlen(path, 256))
         return -1;
 
     if (dirfd != AT_FDCWD) {
-        printk("sys_openat: dirfd unimplemented\n");
+        debugk("sys_openat: dirfd unimplemented\n");
         return -1;
     }
 
     OpContext ctx;
     bcache.begin_op(&ctx);
+    debugk("openat: begin_op done\n");
+    
     if (omode & O_CREAT) {
         // FIXME: Support acl mode.
         ip = create(path, INODE_REGULAR, 0, 0, &ctx);
@@ -369,11 +374,15 @@ define_syscall(openat, int dirfd, const char *path, int omode)
             return -1;
         }
     } else {
+        debugk("openat: calling namei\n");
         if ((ip = namei(path, &ctx)) == 0) {
             bcache.end_op(&ctx);
+            debugk("openat: namei failed\n");
             return -1;
         }
+        debugk("openat: namei succeeded, locking inode\n");
         inodes.lock(ip);
+        debugk("openat: inode locked, type=%d\n", ip->entry.type);
     }
 
     if ((f = file_alloc()) == 0 || (fd = fdalloc(f)) < 0) {
@@ -384,28 +393,32 @@ define_syscall(openat, int dirfd, const char *path, int omode)
         bcache.end_op(&ctx);
         return -1;
     }
+    debugk("openat: allocated file and fd=%d\n", fd);
+    
     inodes.unlock(ip);
     bcache.end_op(&ctx);
+    debugk("openat: end_op done\n");
 
     f->type = FD_INODE;
     f->ip = ip;
     f->off = 0;
     f->readable = !(omode & O_WRONLY);
     f->writable = (omode & O_WRONLY) || (omode & O_RDWR);
+    
+    debugk("openat: returning fd=%d\n", fd);
     return fd;
 }
-
 define_syscall(mkdirat, int dirfd, const char *path, int mode)
 {
     Inode *ip;
     if (!user_strlen(path, 256))
         return -1;
     if (dirfd != AT_FDCWD) {
-        printk("sys_mkdirat: dirfd unimplemented\n");
+        debugk("sys_mkdirat: dirfd unimplemented\n");
         return -1;
     }
     if (mode != 0) {
-        printk("sys_mkdirat: mode unimplemented\n");
+        debugk("sys_mkdirat: mode unimplemented\n");
         return -1;
     }
     OpContext ctx;
@@ -426,13 +439,13 @@ define_syscall(mknodat, int dirfd, const char *path, mode_t mode, dev_t dev)
     if (!user_strlen(path, 256))
         return -1;
     if (dirfd != AT_FDCWD) {
-        printk("sys_mknodat: dirfd unimplemented\n");
+        debugk("sys_mknodat: dirfd unimplemented\n");
         return -1;
     }
 
     unsigned int ma = major(dev);
     unsigned int mi = minor(dev);
-    printk("mknodat: path '%s', major:minor %u:%u\n", path, ma, mi);
+    debugk("mknodat: path '%s', major:minor %u:%u\n", path, ma, mi);
     OpContext ctx;
     bcache.begin_op(&ctx);
     if ((ip = create(path, INODE_DEVICE, (short)ma, (short)mi, &ctx)) == 0) {
@@ -442,6 +455,8 @@ define_syscall(mknodat, int dirfd, const char *path, mode_t mode, dev_t dev)
     inodes.unlock(ip);
     inodes.put(&ctx, ip);
     bcache.end_op(&ctx);
+
+    debugk("mknodat succeeded, returning\n");
     return 0;
 }
 

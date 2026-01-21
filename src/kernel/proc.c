@@ -1,6 +1,7 @@
 #include "common/defines.h"
 #include "common/sem.h"
 #include "common/spinlock.h"
+#include "fs/file.h"
 #include "fs/inode.h"
 #include "kernel/pt.h"
 #include <kernel/proc.h>
@@ -297,11 +298,33 @@ int kill(int pid)
 void trap_return();
 int fork()
 {
+    debugk("fork: called by pid=%d\n", thisproc()->pid);
+
     Proc* parent = thisproc();
     Proc* child = create_proc();
 
     set_parent_to_this(child);
     child->cwd = inodes.share(parent->cwd);
+
+    // copy page table and sections
     acquire_spinlock(&parent->pgdir.lock);
-    
+    copy_pgdir_eager(&parent->pgdir, &child->pgdir);
+    copy_sections(&parent->pgdir.section_head, &child->pgdir.section_head);
+    release_spinlock(&parent->pgdir.lock);
+    debugk("done copying page table and sections");
+
+    // copy trap frame
+    *child->ucontext = *parent->ucontext;
+    child->ucontext->x[0] = 0;
+    debugk("done copying trap fram");
+
+    // copy filetable
+    for (usize i = 0; i < NPROCFILE; i++) {
+        if (parent->oftable.file[i]) {
+            child->oftable.file[i] = file_dup(parent->oftable.file[i]);
+        }
+    }
+
+    debugk("reached end of fork\n");
+    return start_proc(child, trap_return, 0);
 }

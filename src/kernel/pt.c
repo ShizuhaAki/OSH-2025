@@ -1,6 +1,7 @@
 #include "aarch64/mmu.h"
 #include "common/defines.h"
 #include "common/list.h"
+#include "common/spinlock.h"
 #include "kernel/paging.h"
 #include <aarch64/intrinsic.h>
 #include <common/string.h>
@@ -70,6 +71,8 @@ void init_pgdir(struct pgdir *pgdir)
 {
     pgdir->pt = kalloc_page();
     memset(pgdir->pt, 0, PAGE_SIZE);
+    init_spinlock(&pgdir->lock);
+    init_sections(&pgdir->section_head);
 }
 
 static void dfs_free_page(PTEntriesPtr p, int dep)
@@ -165,32 +168,49 @@ int vm_load_from_inode(struct pgdir *pd, u64 va, Inode *inode, usize offset,
 
 void copy_pgdir_eager(struct pgdir *src, struct pgdir *dst)
 {
+    debugk("entering: copy_pgdir_eager\n");
     if (src->pt == NULL) {
+        debugk("src->pt is NULL, returning\n");
         return;
     }
-    foreach (node, &src->section_head) {
+    
+    debugk("section_head: %p, next: %p\n", &src->section_head, src->section_head.next);
+    
+    ListNode *node = src->section_head.next;
+    while (node != &src->section_head) {
         struct section *sec = container_of(node, struct section, stnode);
+        
+        debugk("processing section: begin=%p end=%p\n", (void*)sec->begin, (void*)sec->end);
+        
         for (u64 page_base = PAGE_BASE(sec->begin); page_base < sec->end;
              page_base += PAGE_SIZE) {
             PTEntriesPtr src_pte = get_pte(src, page_base, false);
 
             if (src_pte != NULL && PAGE_VALID(*src_pte)) {
-                void *new_page = kalloc_page();
+                PTEntriesPtr dst_pte = get_pte(dst, page_base, true);
+                if (dst_pte != NULL && PAGE_VALID(*dst_pte)) {
+                    continue;
+                }
 
+                void *new_page = kalloc_page();
                 if (new_page == NULL) {
-                    errk("failed to kalloc_page");
+                    errk("failed to kalloc_page\n");
                     PANIC();
                 }
 
                 void *src_page = (void *)GET_PTEPTR(*src_pte);
-
                 memcpy(new_page, src_page, PAGE_SIZE);
 
                 u64 flags = PTE_FLAGS(*src_pte);
-                vmmap(dst, page_base, new_page, flags);
+                *dst_pte = K2P(new_page) | flags;
             }
         }
+        
+        node = node->next;
     }
+    
+    arch_tlbi_vmalle1is();
+    debugk(":leaving\n");
 }
 
 /*

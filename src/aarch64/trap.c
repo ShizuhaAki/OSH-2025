@@ -38,7 +38,7 @@ void trap_global_handler(UserContext *context)
         pgfault_handler(iss);
     } break;
     default: {
-        printk("Unknwon exception %llu\n", esr);
+        debugk("Unknwon exception %llu\n", esr);
         PANIC();
     }
     }
@@ -51,6 +51,6 @@ void trap_global_handler(UserContext *context)
 
 NO_RETURN void trap_error_handler(u64 type)
 {
-    printk("Unknown trap type %llu\n", type);
+    debugk("Unknown trap type %llu\n", type);
     PANIC();
 }
