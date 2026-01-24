@@ -162,11 +162,16 @@ static Block *cache_acquire(usize block_no)
 
         block = (Block *)kalloc(sizeof(Block));
         if (block == NULL) {
+            release_spinlock(&lock);
             return NULL;
         }
         init_block(block);
         block->block_no = block_no;
+        // IMPORTANT LESSON
+        // NEVER GO TO SLEEP WITH A SPINLOCK!
+        release_spinlock(&lock);
         device_read(block);
+        acquire_spinlock(&lock);
         block->valid = true;
         block->acquired = true;
         block->pin_count = 0;
@@ -178,6 +183,7 @@ static Block *cache_acquire(usize block_no)
     release_spinlock(&lock);
 
     // ensure caller holds block lock after acquiring
+    debugk("%llu cace_ac\n", block_no);
     if (!acquire_sleeplock(&block->lock)) {
         return NULL;
     }

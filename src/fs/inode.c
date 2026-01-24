@@ -158,7 +158,7 @@ static void inode_lock(Inode *inode)
 {
     ASSERT(inode->rc.count > 0);
     ASSERT(acquire_sleeplock(&inode->lock));
-
+    debugk("pid=%d: locking inode_id %llu\n", thisproc()->pid, inode->inode_no);
     if (inode->valid == false) {
         Block *raw = cache->acquire(to_block_no(inode->inode_no));
         inode_deserialize(inode, raw);
@@ -171,6 +171,7 @@ static void inode_lock(Inode *inode)
 static void inode_unlock(Inode *inode)
 {
     ASSERT(inode->rc.count > 0);
+    debugk("pid=%d: unlocking inode_id %llu\n", thisproc()->pid, inode->inode_no);
     release_sleeplock(&inode->lock);
 }
 
@@ -367,18 +368,23 @@ static usize inode_rw(OpContext *ctx, Inode *inode, void *buf, usize offset,
     } else {
         ASSERT(ctx == NULL);
     }
+    debugk("pid=%d: entering, do_write? %d inode_id %llu\n", thisproc()->pid, do_write, inode->inode_no);
     usize cur, end;
     for (cur = offset, end = offset + count; cur < end;) {
+        debugk("pid=%d: doing begin, %llu/%llu, inode_id %llu\n", thisproc()->pid, cur, end, inode->inode_no);
         bool modified = false;
         u32 data_block_no = inode_map(ctx, inode, cur, &modified);
+        debugk("pid=%d: inode_map done, %llu/%llu, inode_id %llu\n", thisproc()->pid, cur, end, inode->inode_no);
         if (do_write && modified) {
             inode_sync(ctx, inode, true);
         }
+        debugk("pid=%d: inode_sync done, %llu/%llu, inode_id %llu\n", thisproc()->pid, cur, end, inode->inode_no);
         if (data_block_no == 0) {
-            // debugk("(warn) cannot read/write (do_write = %d) inode at position %u\n", do_write, cur);
+            warnk("cannot read/write (do_write = %d) inode at position %llu\n", do_write, cur);
             return cur - offset;
         }
         Block *data_block = cache->acquire(data_block_no);
+        debugk("pid=%d: cache acquired, %llu/%llu, inode_id %llu\n", thisproc()->pid, cur, end, inode->inode_no);
         u32 block_idx = cur % BLOCK_SIZE;
         u32 should_do = MIN(end - cur, BLOCK_SIZE - block_idx);
         if (do_write) {
@@ -389,9 +395,12 @@ static usize inode_rw(OpContext *ctx, Inode *inode, void *buf, usize offset,
         } else {
             memcpy(buf, &data_block->data[block_idx], should_do);
         }
+        debugk("pid=%d: copy done, %llu/%llu, inode_id %llu\n", thisproc()->pid, cur, end, inode->inode_no);
         cache->release(data_block);
+        debugk("pid=%d: cache released, %llu/%llu, inode_id %llu\n", thisproc()->pid, cur, end, inode->inode_no);
         cur += should_do;
         buf += should_do;
+        debugk("pid=%d: doing end, %llu/%llu, inode_id %llu\n", thisproc()->pid, cur, end, inode->inode_no);
     }
     return cur - offset;
 }

@@ -21,16 +21,12 @@ void init_sections(ListNode *section_head) {
 
 void free_sections(struct pgdir *pd) {
     acquire_spinlock(&pd->lock);
-    for (ListNode *node = pd->section_head.next, *next; 
-         node != &pd->section_head; 
-         node = next) {
-        next = node->next;
+    foreach (node, &pd->section_head) {
         struct section *sec = container_of(node, struct section, stnode);
-        _detach_from_list(&sec->stnode);
         if (sec->fp != NULL) {
             // Close the file if it's file-backed
             file_close(sec->fp);
-        }
+        }  
         kfree(sec);
     }
     release_spinlock(&pd->lock);
@@ -125,7 +121,6 @@ int pgfault_handler(u64 iss) {
 
     if (containing_sec == NULL) {
         warnk("requested address %llu does not seem be inside any section\n", addr);
-        release_spinlock(&p->pgdir.lock);
         return -1;
     }
 
@@ -199,7 +194,7 @@ int pgfault_handler(u64 iss) {
             release_spinlock(&p->pgdir.lock);
             return -1;
         }
-    } else if (/* permission fault */ (dfsc & 0x3C) == 0x0C) {
+    } else if (/* permission fault */ (dfsc >> 2) & (0x3)) {
         infok("permission fault at addr=%llx, page_addr=%llx\n", addr, page_addr);
         if ((iss & (0x40)) == 0) {
             errk("unimplemented: permission fault only understood when writing\n");
@@ -244,13 +239,12 @@ void copy_sections(ListNode *from_head, ListNode *to_head)
         to_sec->begin = from_sec->begin;
         to_sec->end = from_sec->end;
         to_sec->flags = from_sec->flags;
-        to_sec->prot = from_sec->prot;
-        to_sec->offset = from_sec->offset;
-        to_sec->length = from_sec->length;
         to_sec->fp = NULL;
 
         if (from_sec->fp != NULL) {
             to_sec->fp = file_dup(from_sec->fp);
+            to_sec->offset = from_sec->offset;
+            to_sec->length = from_sec->length;
         }
 
         _insert_into_list(to_head, &to_sec->stnode);

@@ -18,6 +18,7 @@
 #define ST_STACK        (1 << 4)
 #define ST_MMAP_PRIVATE         (1 << 5)
 #define ST_MMAP_SHARED         (1 << 6)
+#define ST_MMAP  (ST_MMAP_PRIVATE | ST_MMAP_SHARED)
 struct section {
     u64 flags;
     u64 begin;

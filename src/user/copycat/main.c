@@ -10,7 +10,6 @@ int main(int argc, char *argv[])
 
     // Simple program to copy stdin to stdout
     // Useful for testing pipes: echo "hello" | copycat
-    printf("userland: copycat started as %d\n", getpid());
     while ((n = read(0, buf, sizeof(buf))) > 0) {
         if (write(1, buf, n) != n) {
             printf("copycat: write error\n");
