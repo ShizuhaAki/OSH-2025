@@ -44,19 +44,19 @@ static void timer_tick(struct timer *t)
 
 void init_sched()
 {
-    debugk("init_sched: line 1\n");
+    // debugk("init_sched: line 1\n");
     init_spinlock(&schedlock);
-    debugk("init_sched: line 2\n");
+    // debugk("init_sched: line 2\n");
     init_list_node(&ready_queue);
-    debugk("init_sched: line 3\n");
+    // debugk("init_sched: line 3\n");
 
     for (int i = 0; i < NCPU; ++i) {
-        debugk("init_sched: CPU %d line A\n", i);
+        // debugk("init_sched: CPU %d line A\n", i);
         Proc *idle = kalloc(sizeof(Proc));
         if (idle == NULL)
             PANIC();
 
-        debugk("init_sched: CPU %d line B\n", i);
+        // debugk("init_sched: CPU %d line B\n", i);
         memset(idle, 0, sizeof(Proc));
         idle->idle = true;
         idle->state = RUNNING;
@@ -71,10 +71,10 @@ void init_sched()
         sched_timer[i].triggered = false;
         sched_timer[i].elapse = PLANCK_TIME;
         sched_timer[i].handler = timer_tick;
-        debugk("init_sched: CPU %d line C\n", i);
+        // debugk("init_sched: CPU %d line C\n", i);
     }
 
-    debugk("init_sched: done\n");
+    // debugk("init_sched: done\n");
 }
 Proc *thisproc()
 {
@@ -119,7 +119,7 @@ bool is_unused(Proc *p)
 
 bool _activate_proc(Proc *p, bool onalert)
 {
-    debugk("activate proc %d\n", p->pid);
+    // debugk("activate proc %d\n", p->pid);
     acquire_sched_lock();
 
     if (p->state == DEEPSLEEPING && onalert) {
@@ -130,15 +130,14 @@ bool _activate_proc(Proc *p, bool onalert)
     case RUNNING:
     case RUNNABLE:
     case ZOMBIE:
-        debugk("activate proc %d: did nothing because it is already runnable\n",
-               p->pid);
+        // debugk("activate proc %d: did nothing because it is already runnable\n", p->pid);
         release_sched_lock();
         return false;
 
     case DEEPSLEEPING:
     case SLEEPING:
     case UNUSED:
-        debugk("activate proc %d: set to runnable\n", p->pid);
+        // debugk("activate proc %d: set to runnable\n", p->pid);
         p->state = RUNNABLE;
         int err = _rb_insert(&p->schinfo.rb_tree_node, &sched_rb_tree, cmp);
         if (err) {
@@ -182,7 +181,7 @@ static Proc *pick_next()
 {
     // TODO: if using template sched function, you should implement this routinue
     // choose the next process to run, and return idle if no runnable process
-    debugk("pick next\n");
+    // debugk("pick next\n");
     if (panic_flag) {
         goto idle;
     }
@@ -195,7 +194,7 @@ static Proc *pick_next()
         return container_of(node, Proc, schinfo.rb_tree_node);
     }
 idle:
-    debugk("idle\n");
+    // debugk("idle\n");
     return cpus[cpuid()].sched.idle;
 }
 
@@ -216,7 +215,7 @@ static void update_this_proc(Proc *p)
 // call with sched_lock
 void sched(enum procstate new_state)
 {
-    debugk("enter\n");
+    // debugk("enter\n");
     auto this = thisproc();
     ASSERT(this->state == RUNNING);
     update_this_state(new_state);

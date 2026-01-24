@@ -3,7 +3,6 @@
 
 void *memset(void *s, int c, usize n)
 {
-    debugk("using our version of memset here\n");
     for (usize i = 0; i < n; i++)
         ((u8 *)s)[i] = (u8)(c & 0xff);
 

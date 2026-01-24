@@ -2,6 +2,7 @@
 #include "common/defines.h"
 #include "common/list.h"
 #include "common/spinlock.h"
+#include "fs/file.h"
 #include "kernel/paging.h"
 #include <aarch64/intrinsic.h>
 #include <common/string.h>
@@ -10,8 +11,6 @@
 #include <kernel/printk.h>
 
 // helper macros
-#define PAGE_VALID(x) (x & PTE_VALID)
-#define GET_PTEPTR(x) ((PTEntriesPtr)P2K(PTE_ADDRESS(x)))
 
 static int va_part(u64 va, int level)
 {
@@ -155,6 +154,7 @@ int vm_load_from_inode(struct pgdir *pd, u64 va, Inode *inode, usize offset,
         u32 should_read = MIN(PAGE_SIZE - voffset, size - did_read);
         if (inodes.read(inode, (u8 *)new_page + voffset, offset, should_read) !=
             should_read) {
+            kfree_page(new_page);
             errk("could not read");
             return -1;
         }
@@ -164,6 +164,68 @@ int vm_load_from_inode(struct pgdir *pd, u64 va, Inode *inode, usize offset,
         vptr += should_read;
     }
     return 0;
+}
+
+int vm_load_from_file(struct pgdir* pd, u64 va, File* f, usize offset, usize size, u64 flags) {
+    usize did_read = 0;
+    u64 vptr = va;
+
+    // Preserve original file offset
+    usize old_off = f->off;
+    f->off = offset;
+
+    while (did_read < size) {
+        void *new_page = kalloc_page();
+        if (new_page == NULL) {
+            f->off = old_off;
+            return -1;
+        }
+        memset(new_page, 0, PAGE_SIZE);
+
+        u64 vbase = PAGE_BASE(vptr);
+        u64 voffset = vptr - vbase;
+        u32 should_read = MIN(PAGE_SIZE - voffset, size - did_read);
+
+        isize nread = file_read(f, new_page + voffset, should_read);
+        if (nread < 0) {
+            kfree_page(new_page);
+            f->off = old_off;
+            return -1;
+        }
+
+        vmmap(pd, vbase, new_page, flags);
+
+        did_read += should_read;
+        vptr += should_read;
+    }
+
+    // Restore original file offset
+    f->off = old_off;
+    return 0;
+}
+
+int vm_write_to_file(struct pgdir* pd, u64 va, File* f, usize offset, usize size) {
+    usize did_write = 0;
+    u64 vptr = va;
+    f->off = offset;
+
+    while (did_write < size) {
+        u64 vbase = PAGE_BASE(vptr);
+        PTEntriesPtr pte = get_pte(pd, va, false);
+        if (pte == NULL || !PAGE_VALID(*pte)) {
+            return 0;
+        }
+        void* addr = GET_PTEPTR(*pte);
+        u64 voffset = vptr - vbase;
+        u32 should_write = MIN(PAGE_SIZE - voffset, size - did_write);
+        if (file_write(f, addr, should_write) != should_write) {
+            errk("didn't write correctly\n");
+            return -1;
+        }
+        did_write += should_write;
+        vptr += should_write;
+    }
+    return did_write;
 }
 
 void copy_pgdir_eager(struct pgdir *src, struct pgdir *dst)
@@ -246,3 +308,4 @@ int copyout(struct pgdir *pd, void *va, void *p, usize len)
     }
     return 0;
 }
+

@@ -1,5 +1,6 @@
 #include "file.h"
 #include "fs/cache.h"
+#include "fs/pipe.h"
 #include "fs/defines.h"
 #include "kernel/printk.h"
 #include <common/defines.h>
@@ -64,14 +65,17 @@ void file_close(struct file *f)
         return;
     }
     ASSERT(f->ref == 0);
+    struct pipe * pipe;
     switch (f->type) {
     case FD_NONE:
         break;
 
     case FD_PIPE:
-        errk("unimplemented");
-        PANIC();
-        break;
+        pipe = f->pipe;
+        f->type = FD_NONE;
+        release_spinlock(&ftable.lock);
+        pipe_close(pipe, f->writable);
+        return;
 
     case FD_INODE:
         inode = f->ip;
@@ -111,8 +115,7 @@ isize file_read(struct file *f, char *addr, isize n)
         break;
     
     case FD_PIPE:
-        errk("unimplemented");
-        PANIC();
+        return pipe_read(f->pipe, (u64)addr, n);
         break;
     
     case FD_INODE:
@@ -139,9 +142,7 @@ isize file_write(struct file *f, char *addr, isize n)
         break;
     
     case FD_PIPE:
-        errk("unimplemented");
-        PANIC();
-        break;
+        return pipe_write(f->pipe, (u64)addr, n);
     
     case FD_INODE:
         ASSERT(f->ip != NULL);

@@ -11,6 +11,8 @@ __attribute__((format(printf, 1, 2))) void printk(const char *, ...);
 
 /* Note: define ENABLE_* to enable the corresponding log macro. */
 
+#define ENABLE_DEBUG
+#define ENABLE_INFO
 #define ENABLE_WARN
 #define ENABLE_ERR
 

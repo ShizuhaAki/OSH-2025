@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -117,9 +118,12 @@ void mmap_test(void)
     // offset in the file.
     //
     char *p = mmap(0, PGSIZE * 2, PROT_READ, MAP_PRIVATE, fd, 0);
+    printf("DEBUG: mmap returned p=%p (as long: %ld, as unsigned: %lu)\n", p, (long)p, (unsigned long)p);
     if (p == MAP_FAILED)
         err("mmap (1)");
+    printf("DEBUG: mmap complete!\n");
     _v1(p);
+    printf("DEBUG: will move on to munmap\n");
     if (munmap(p, PGSIZE * 2) == -1)
         err("munmap (1)");
 
@@ -133,7 +137,9 @@ void mmap_test(void)
         err("mmap (2)");
     if (close(fd) == -1)
         err("close");
+    printf("DEBUG: private mmap complete!\n");
     _v1(p);
+    printf("DEBUG: moving on to private's munmap\n");
     for (i = 0; i < PGSIZE * 2; i++)
         p[i] = 'Z';
     if (munmap(p, PGSIZE * 2) == -1)

@@ -12,7 +12,7 @@
 #include <common/string.h>
 #include <kernel/printk.h>
 #include <kernel/paging.h>
-
+#include <kernel/syscall.h>
 Proc root_proc;
 
 static SpinLock proclock, pidlock;
@@ -172,7 +172,7 @@ int wait(int *exitcode)
         return -1;
     }
     release_spinlock(&proclock);
-    infok("try wait for sem\n");
+    infok("[pid %d] try wait for sem\n", this->pid);
     if (!wait_sem(&this->childexit)) {
         infok("black\n");
         return -1;
@@ -181,8 +181,11 @@ int wait(int *exitcode)
     }
 
     // 2. wait for childexit
+    infok("acquiring proclock\n");
     acquire_spinlock(&proclock);
+    infok("acquiring sched_lock\n");
     acquire_sched_lock();
+    infok("searching for zombie\n");
     Proc *zombie_child = NULL;
     foreach (p, &this->children)
     {
@@ -191,16 +194,20 @@ int wait(int *exitcode)
             continue;
         }
         Proc *child = container_of(p, Proc, ptnode);
+        infok("found child pid=%d state=%d\n", child->pid, child->state);
         if (child->state == ZOMBIE) {
             zombie_child = child;
             break;
         }
     }
     // 3. if any child exits, clean it up and return its pid and exitcode
+    infok("zombie_child = %p\n", zombie_child);
     if (zombie_child != NULL) {
         ASSERT(zombie_child->state == ZOMBIE);
         _detach_from_list(&zombie_child->ptnode);
-        *exitcode = zombie_child->exitcode;
+        if (exitcode != NULL) {
+            *exitcode = zombie_child->exitcode;
+        }
         kfree_page(zombie_child->kstack);
         int pid = zombie_child->pid;
         free_pid(pid); // Recycle the PID
@@ -219,6 +226,7 @@ NO_RETURN void exit(int code)
 {
     // TODO:
     // 1. set the exitcode
+    infok("exit: entering\n");
     acquire_spinlock(&proclock);
     acquire_sched_lock();
     Proc *this = thisproc();
@@ -247,15 +255,41 @@ NO_RETURN void exit(int code)
         acquire_sched_lock();
     }
     // 2. clean up the resources
+    infok("exit: cleaning up resources for pid=%d\n", this->pid);
+    
+    free_sections(&this->pgdir);
     free_pgdir(&this->pgdir);
     // self exit
-    release_sched_lock();
-    post_sem(&thisproc()->parent->childexit);
-    acquire_sched_lock();
+    infok("exit: releasing proclock\n");
     release_spinlock(&proclock);
-    // 4. sched(ZOMBIE)
+    // Notify parent - must release sched_lock first to avoid lock ordering issues
+    // The lock order must be: sem->lock then sched_lock (same as in wait_sem)
+    infok("exit: releasing sched_lock before posting\n");
+    release_sched_lock();
+    // Close all open files so pipes see EOF when writers exit.
+    for (usize i = 0; i < NPROCFILE; i++) {
+        File *f = this->oftable.file[i];
+        if (f) {
+            this->oftable.file[i] = NULL;
+            file_close(f);
+        }
+    }
+     if (this->cwd) {
+        OpContext ctx;
+        bcache.begin_op(&ctx);
+        inodes.put(&ctx, this->cwd);
+        bcache.end_op(&ctx);
+        this->cwd = NULL;
+    }
+    infok("exit: posting to parent semaphore\n");
+    post_sem(&thisproc()->parent->childexit);
+    // Re-acquire sched_lock for sched() call
+    infok("exit: re-acquiring sched_lock\n");
+    acquire_sched_lock();
+    // 4. sched(ZOMBIE) - this will set our state to ZOMBIE and switch away
+    infok("exit: calling sched(ZOMBIE)\n");
     sched(ZOMBIE);
-    // NOTE: be careful of concurrency
+    // sched() doesn't return for ZOMBIE processes
     errk("ABOUT TO PANIC at exit!\n");
     PANIC(); // prevent the warning of 'no_return function returns'
 }

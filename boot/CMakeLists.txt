@@ -25,7 +25,7 @@ set(user_files "init"
 "mkdir"
 "usertests"
 "mmaptest"
-"forktest")
+"copycat")
 
 foreach(file ${user_files})
     list(APPEND bin_list ../src/user/${file})

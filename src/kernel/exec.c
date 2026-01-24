@@ -31,11 +31,18 @@ int execve(const char *path, char *const argv[], char *const envp[])
         return -1;
     }
     inodes.lock(inode);
+    debugk("execve[%d], got lock of files\n", thisproc()->pid);
     // read ELF header
+    debugk("execve[%d], inode type=%d, size=%d reading ELF header\n",
+           thisproc()->pid, inode->entry.type, inode->entry.num_bytes);
     Elf64_Ehdr elf_header;
-    if (inodes.read(inode, (u8 *)&elf_header, 0, sizeof(Elf64_Ehdr)) !=
-        sizeof(Elf64_Ehdr)) {
+    usize elf_read = inodes.read(inode, (u8 *)&elf_header, 0, sizeof(Elf64_Ehdr));
+    debugk("execve[%d], ELF header read bytes=%llu\n", thisproc()->pid, elf_read);
+    if (elf_read != sizeof(Elf64_Ehdr)) {
         errk("failed to read ELF header");
+        inodes.unlock(inode);
+        inodes.put(&ctx, inode);
+        bcache.end_op(&ctx);
         return -1;
     }
 
@@ -46,6 +53,8 @@ int execve(const char *path, char *const argv[], char *const envp[])
         errk("invalid ELF magic number\n");
         return -1;
     }
+
+    debugk("execve[%d], done checking ELF head\n", thisproc()->pid);
     // create address space
     struct pgdir new_pgdir;
     init_pgdir(&new_pgdir);
@@ -119,11 +128,13 @@ int execve(const char *path, char *const argv[], char *const envp[])
             }
         }
     }
+    
 
     // all file related stuff done now
     inodes.unlock(inode);
     inodes.put(&ctx, inode);
     bcache.end_op(&ctx);
+    debugk("execve[%d], done loading files\n", thisproc()->pid);
 
     heap_start = PGROUNDUP(heap_start);
 
@@ -154,6 +165,7 @@ int execve(const char *path, char *const argv[], char *const envp[])
         memset(page, 0, PAGE_SIZE);
         vmmap(&new_pgdir, va, page, PTE_USER_DATA);
     }
+    debugk("execve[%d], done setting up segments\n", thisproc()->pid);
 
     u64 sp = USER_STACK_TOP;
     int argc = 0;
@@ -272,6 +284,6 @@ int execve(const char *path, char *const argv[], char *const envp[])
         thisproc()->ucontext->x[i] = 0;
     }   
 
-    debugk("execve done\n");
+    debugk("execve[%d], done\n", thisproc()->pid);
     return 0;
 }

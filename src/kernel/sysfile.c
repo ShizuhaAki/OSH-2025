@@ -4,8 +4,10 @@
 // user code, and calls into file.c and fs.c.
 //
 
+#include "common/list.h"
 #include "fs/cache.h"
 #include "fs/defines.h"
+#include <kernel/paging.h>
 #include "limits.h"
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -15,6 +17,7 @@
 #include <stddef.h>
 
 #include "syscall.h"
+#include <aarch64/intrinsic.h>
 #include <aarch64/mmu.h>
 #include <common/defines.h>
 #include <common/spinlock.h>
@@ -24,7 +27,8 @@
 #include <fs/inode.h>
 #include <fs/pipe.h>
 #include <kernel/mem.h>
-#include <kernel/paging.h>
+#include <kernel/pt.h>
+
 #include <kernel/printk.h>
 #include <kernel/proc.h>
 #include <kernel/sched.h>
@@ -39,7 +43,7 @@ struct iovec {
  */
 static struct file *fd2file(int fd)
 {
-    if (fd >= NFILE || fd < 0) {
+    if (fd >= NPROCFILE || fd < 0) {
         return NULL;
     }    
     File* file = thisproc()->oftable.file[fd];
@@ -56,7 +60,7 @@ static struct file *fd2file(int fd)
 int fdalloc(struct file *f)
 {
     acquire_spinlock(&thisproc()->oftable.lock);
-    for (usize i = 0; i < NFILE; i++) {
+    for (usize i = 0; i < NPROCFILE; i++) {
         if (thisproc()->oftable.file[i] == NULL) {
             thisproc()->oftable.file[i] = f;
             release_spinlock(&thisproc()->oftable.lock);
@@ -76,19 +80,202 @@ define_syscall(ioctl, int fd, u64 request)
     return 0;
 }
 
+// mmap helpers
+static u64 mmap_find_addr(struct pgdir* pd, u64 length) {
+    u64 begin = MMAP_BASE;
+    u64 end;
+
+    while (true) {
+        end = begin + length;
+        
+        // Check for overflow or reaching stack region
+        if (end < begin) {
+            infok("mmap_find_addr: overflow detected\n");
+            return 0;
+        }
+        
+        bool ok = true;
+
+        foreach (node, &pd->section_head) {
+            struct section *sec =
+                container_of(node, struct section, stnode);
+
+            if (sec->flags & ST_STACK) {
+                if (end > sec->begin) {
+                    infok("mmap_find_addr: would overlap with stack\n");
+                    return 0;
+                }
+                continue;
+            }
+
+            // only care about sections in mmap area
+            if (sec->end <= MMAP_BASE)
+                continue;
+
+            // overlap?
+            if (begin < sec->end && end > sec->begin) {
+                infok("mmap_find_addr: overlap detected, moving begin from %llx to %llx\n", begin, PGROUNDUP(sec->end));
+                begin = PGROUNDUP(sec->end);
+                ok = false;
+                break;
+            }
+        }
+
+        if (ok) {
+            infok("mmap_find_addr: found address %llx\n", begin);
+            return begin;
+        }
+    }
+}
+
 define_syscall(mmap, void *addr, int length, int prot, int flags, int fd,
                int offset)
 {
     /* (Final) TODO BEGIN */
-    PANIC();
-    /* (Final) TODO END */
+    infok("mmap called: addr=%p, length=%d, prot=%d, flags=%d, fd=%d, offset=%d\n", addr, length, prot, flags, fd, offset);
+    
+    File* f = fd2file(fd);
+    if (f == NULL) {
+        errk("cannot mmap a NULL file\n");
+        return -1;
+    }
+
+    if ((prot & PROT_WRITE) && flags == MAP_SHARED && !f->writable) {
+        errk("permission denied: cannot create shared writable mmap when file itself is not writable\n");
+        return -1;
+    }
+
+    Proc* p = thisproc();
+    acquire_spinlock(&p->pgdir.lock);
+    u64 begin, end;
+    if (addr == NULL) {
+        begin = mmap_find_addr(&p->pgdir, length);
+        end = begin + length;
+        infok("mmap_find_addr returned begin=%llx\n", begin);
+        if (begin == 0) {
+            errk("mmap find addr failed\n");
+            release_spinlock(&p->pgdir.lock);
+            return -1;
+        }
+    } else {
+        begin = (u64) addr;
+        end = begin + length;
+        foreach (node, &p->pgdir.section_head) {
+            struct section* sec = container_of(node, struct section, stnode);
+            if (begin < sec->end && end > sec->begin) {
+                errk("given address is invalid\n");
+                release_spinlock(&p->pgdir.lock);
+                return -1;
+            }
+        }
+    }
+    
+    struct section* mapped_sec = kalloc(sizeof(struct section));
+    mapped_sec->begin = begin;
+    mapped_sec->end = end;
+    mapped_sec->flags = (
+        flags == MAP_PRIVATE ?
+        ST_MMAP_PRIVATE :
+        ST_MMAP_SHARED
+    );
+    mapped_sec->fp = file_dup(f);
+    mapped_sec->offset = offset;
+    mapped_sec->length = length;
+    mapped_sec->prot   = prot;
+    _insert_into_list(&p->pgdir.section_head, &mapped_sec->stnode);
+    release_spinlock(&p->pgdir.lock);
+    infok("mmap returning begin=%llx\n", begin);
+    return begin;
 }
 
 define_syscall(munmap, void *addr, size_t length)
 {
-    /* (Final) TODO BEGIN */
-    PANIC();
-    /* (Final) TODO END */
+    Proc* p = thisproc();
+    if (addr == NULL || length == 0) {
+        return -1;
+    }
+
+    u64 begin = (u64)addr;
+    if (begin % PAGE_SIZE != 0) {
+        return -1;
+    }
+    u64 len = PGROUNDUP(length);
+    u64 end = begin + len;
+    if (end < begin) {
+        return -1;
+    }
+
+    acquire_spinlock(&p->pgdir.lock);
+
+    bool found = false;
+    // Use safe iteration to allow list modification during traversal
+    // NOTE: DO NOT REPLACE WITH FOREACH!
+    for (ListNode *node = p->pgdir.section_head.next, *next; 
+         node != &p->pgdir.section_head; 
+         node = next) {
+        next = node->next; // Save next pointer before potential deletion
+        struct section *sec = container_of(node, struct section, stnode);
+
+        if (!(sec->flags & (ST_MMAP_PRIVATE | ST_MMAP_SHARED))) {
+            continue;
+        }
+
+        if (end <= sec->begin || begin >= sec->end) {
+            continue;
+        }
+
+        found = true;
+
+        u64 unmap_begin = MAX(begin, sec->begin);
+        u64 unmap_end = MIN(end, sec->end);
+
+        if ((sec->flags & ST_MMAP_SHARED) && (sec->prot & PROT_WRITE) && sec->fp != NULL) {
+            vm_write_to_file(&p->pgdir, unmap_begin, sec->fp,
+                             sec->offset + (unmap_begin - sec->begin),
+                             unmap_end - unmap_begin);
+        }
+
+        for (u64 va = PGROUNDDOWN(unmap_begin); va < unmap_end; va += PAGE_SIZE) {
+            PTEntriesPtr pte = get_pte(&p->pgdir, va, false);
+            if (pte != NULL && PAGE_VALID(*pte)) {
+                void *page = GET_PTEPTR(*pte);
+                kfree_page(page);
+                *pte = 0;
+            }
+        }
+
+        if (unmap_begin == sec->begin && unmap_end == sec->end) {
+            _detach_from_list(&sec->stnode);
+            if (sec->fp != NULL)
+                file_close(sec->fp);
+            kfree(sec);
+        } else if (unmap_begin == sec->begin) {
+            u64 delta = unmap_end - sec->begin;
+            sec->begin = unmap_end;
+            sec->offset += delta;
+            sec->length = sec->end - sec->begin;
+        } else if (unmap_end == sec->end) {
+            sec->end = unmap_begin;
+            sec->length = sec->end - sec->begin;
+        } else {
+            struct section *right = kalloc(sizeof(struct section));
+            right->begin = unmap_end;
+            right->end = sec->end;
+            right->flags = sec->flags;
+            right->fp = sec->fp ? file_dup(sec->fp) : NULL;
+            right->offset = sec->offset + (unmap_end - sec->begin);
+            right->length = right->end - right->begin;
+            right->prot = sec->prot;
+            _insert_into_list(&p->pgdir.section_head, &right->stnode);
+
+            sec->end = unmap_begin;
+            sec->length = sec->end - sec->begin;
+        }
+
+    }
+    release_spinlock(&p->pgdir.lock);
+    infok("found = %d\n", found);
+    return found ? 0 : -1;
 }
 
 define_syscall(dup, int fd)
@@ -234,7 +421,7 @@ define_syscall(unlinkat, int fd, const char *path, int flag)
     }
 
     memset(&de, 0, sizeof(de));
-    if (inodes.write(&ctx, dp, (u8 *)&de, off, sizeof(de)) != sizeof(de))
+    if (inodes.write(&ctx, dp, (u8 *)&de, off * sizeof(DirEntry), sizeof(de)) != sizeof(de))
         PANIC();
     if (ip->entry.type == INODE_DIRECTORY) {
         dp->entry.num_links--;
@@ -479,17 +666,56 @@ define_syscall(chdir, const char *path)
         return -1;
     }
 
-    inodes.put(&ctx, cur);
+    Proc *p = thisproc();
+    Inode *old = p->cwd;
+    p->cwd = inodes.share(cur);
     inodes.unlock(cur);
+    inodes.put(&ctx, cur);
+    if (old != NULL) {
+        inodes.put(&ctx, old);
+    }
     bcache.end_op(&ctx);
-    thisproc()->cwd = cur;
     return 0;
 }
 
 define_syscall(pipe2, int pipefd[2], int flags)
 {
+    File *rf, *wf;
+    int fd0, fd1;
+    infok("entering pipe2 syscall\n");
 
     /* (Final) TODO BEGIN */
-    PANIC();
+    // Check if the user buffer is writable
+    if (!user_writeable((char *)pipefd, sizeof(int) * 2))
+        return -1;
+
+    // Allocate the pipe and two file objects
+    if (pipe_alloc(&rf, &wf) < 0)
+        return -1;
+
+    // Allocate file descriptors for the read and write ends
+    fd0 = fdalloc(rf);
+    if (fd0 < 0) {
+        file_close(rf);
+        file_close(wf);
+        return -1;
+    }
+
+    fd1 = fdalloc(wf);
+    if (fd1 < 0) {
+        // Remove the previously allocated fd
+        thisproc()->oftable.file[fd0] = NULL;
+        file_close(rf);
+        file_close(wf);
+        return -1;
+    }
+
+    // Copy the file descriptors to user space
+    pipefd[0] = fd0;
+    pipefd[1] = fd1;
+    infok("pipefd: %d, %d\n", fd0, fd1);
+    (void)flags;
+
+    return 0;
     /* (Final) TODO END */
 }

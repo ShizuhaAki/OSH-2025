@@ -13,9 +13,11 @@
 
 // stack related
 #define USER_STACK_TOP  0x00007ffffffff000UL
+#define MMAP_BASE       0x0000400000000000UL
 #define STACK_PAGES     4
-#define ST_STACK (1 << 4)
-
+#define ST_STACK        (1 << 4)
+#define ST_MMAP_PRIVATE         (1 << 5)
+#define ST_MMAP_SHARED         (1 << 6)
 struct section {
     u64 flags;
     u64 begin;
@@ -27,6 +29,7 @@ struct section {
     struct file *fp;
     u64 offset; // Offset in file
     u64 length; // Length of mapped content in file
+    u64 prot; // mmap protection
 };
 
 int pgfault_handler(u64 iss);
