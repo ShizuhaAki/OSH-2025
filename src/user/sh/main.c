@@ -6,6 +6,9 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <ctype.h>
+#include "mymalloc.h"
+#include "hashtable.h"
 
 // --- Definitions ---
 
@@ -16,6 +19,14 @@
 #define BACK 5
 
 #define MAXARGS 10
+#define NBUCKETS 65536
+
+typedef struct {
+    char *value;
+    int exported;
+} Var;
+
+HashTable *vars;
 
 struct cmd {
     int type;
@@ -60,17 +71,9 @@ struct cmd *parsecmd(char *);
 void runcmd(struct cmd *);
 int runcmd_shell(struct cmd *);
 void PANIC(char *);
+char *expand_vars(const char *s);
 
 // --- Memory Management ---
-
-void *malloc1(size_t sz) {
-    static char mem[20000]; // Increased for recursive scripts
-    static size_t i;
-    if ((i += sz) > 20000) {
-        PANIC("malloc1: memory used out");
-    }
-    return &mem[i - sz];
-}
 
 void PANIC(char *s) {
     fprintf(stderr, "PANIC: %s\n", s);
@@ -132,13 +135,27 @@ int builtin_while(int argc, char **argv) {
     return 0;
 }
 
-// usage: echo arg ...
-int builtin_echo(int argc, char **argv) {
-    for(int i=1; i<argc; i++) {
-        printf("%s%s", argv[i], (i+1<argc)?" ":"");
+int builtin_set(int argc, char** argv) {
+    if (argc != 3) {
+        fprintf(stderr, "set: must be set varName value\n");
+        return 127;
     }
-    printf("\n");
+
+    // Deep-copy into heap storage so it survives reuse of the input buffer.
+    char *k = Malloc(strlen(argv[1]) + 1);
+    strcpy(k, argv[1]);
+
+    char *v = Malloc(strlen(argv[2]) + 1);
+    strcpy(v, argv[2]);
+    hash_set(vars, k, v);
     return 0;
+}
+
+
+int builtin_exit(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    exit(0);
 }
 
 struct {
@@ -148,7 +165,8 @@ struct {
     {"exec", builtin_exec},
     {"if", builtin_if},
     {"while", builtin_while},
-    {"echo", builtin_echo}, // Optimize echo as builtin
+    {"set", builtin_set},
+    {"exit", builtin_exit},
     {0, 0}
 };
 
@@ -170,6 +188,10 @@ void runcmd(struct cmd *cmd) {
     case EXEC:
         ecmd = (struct execcmd *)cmd;
         if (ecmd->argv[0] == 0) exit(0);
+
+        for (int i = 0; ecmd->argv[i]; i++) {
+            ecmd->argv[i] = expand_vars(ecmd->argv[i]);
+        }
 
         // 1. Check for Built-ins
         for (int i = 0; builtins[i].name; i++) {
@@ -266,6 +288,9 @@ int runcmd_shell(struct cmd *cmd) {
 
     case EXEC: {
         ecmd = (struct execcmd *)cmd;
+        for (int i = 0; ecmd->argv[i]; i++) {
+            ecmd->argv[i] = expand_vars(ecmd->argv[i]);
+        }
         int builtin_status = run_exec_builtin(ecmd);
         if (builtin_status >= 0) return builtin_status;
 
@@ -386,34 +411,106 @@ int peek(char **ps, char *es, char *toks) {
     return *s && strchr(toks, *s);
 }
 
+char *expand_vars(const char *s) {
+    size_t i = 0;
+    size_t out_len = 0;
+
+    while (s[i]) {
+        if (s[i] != '$') {
+            out_len++;
+            i++;
+            continue;
+        }
+        size_t name_start = i + 1;
+        size_t name_len = 0;
+        while (s[name_start + name_len] &&
+               (isalnum((unsigned char)s[name_start + name_len]) ||
+                s[name_start + name_len] == '_')) {
+            name_len++;
+        }
+
+        if (name_len == 0) {
+            out_len++;
+            i++;
+            continue;
+        }
+
+        char *name = Malloc(name_len + 1);
+        memcpy(name, s + name_start, name_len);
+        name[name_len] = 0;
+        Entry *e = hash_get(vars, name);
+        if (e && e->value) out_len += strlen((char *)e->value);
+        else {
+            fprintf(stderr, "variable substitution failed");
+            exit(1);
+        }
+        i = name_start + name_len;
+    }
+    char *out = Malloc(out_len + 1);
+    size_t oi = 0;
+    i = 0;
+    while (s[i]) {
+        if (s[i] != '$') {
+            out[oi++] = s[i++];
+            continue;
+        }
+        out[oi] = 0;
+
+        size_t name_start = i + 1;
+        size_t name_len = 0;
+        while (s[name_start + name_len] &&
+               (isalnum((unsigned char)s[name_start + name_len]) ||
+                s[name_start + name_len] == '_')) {
+            name_len++;
+        }
+
+        if (name_len == 0) {
+            out[oi++] = s[i++];
+            continue;
+        }
+
+        char *name = Malloc(name_len + 1);
+        memcpy(name, s + name_start, name_len);
+        name[name_len] = 0;
+        Entry *e = hash_get(vars, name);
+        const char *val = e && e->value ? (char *)e->value : "";
+        size_t vlen = strlen(val);
+        memcpy(out + oi, val, vlen);
+        oi += vlen;
+        i = name_start + name_len;
+    }
+    out[oi] = 0;
+    return out;
+}
+
 // Struct Constructors (Unchanged)
 struct cmd *execcmd(void) {
-    struct execcmd *cmd = malloc1(sizeof(*cmd));
+    struct execcmd *cmd = Malloc(sizeof(*cmd));
     memset(cmd, 0, sizeof(*cmd));
     cmd->type = EXEC;
     return (struct cmd *)cmd;
 }
 struct cmd *redircmd(struct cmd *subcmd, char *file, char *efile, int mode, int fd) {
-    struct redircmd *cmd = malloc1(sizeof(*cmd));
+    struct redircmd *cmd = Malloc(sizeof(*cmd));
     memset(cmd, 0, sizeof(*cmd));
     cmd->type = REDIR; cmd->cmd = subcmd; cmd->file = file; cmd->efile = efile;
     cmd->mode = mode; cmd->fd = fd;
     return (struct cmd *)cmd;
 }
 struct cmd *pipecmd(struct cmd *left, struct cmd *right) {
-    struct pipecmd *cmd = malloc1(sizeof(*cmd));
+    struct pipecmd *cmd = Malloc(sizeof(*cmd));
     memset(cmd, 0, sizeof(*cmd));
     cmd->type = PIPE; cmd->left = left; cmd->right = right;
     return (struct cmd *)cmd;
 }
 struct cmd *listcmd(struct cmd *left, struct cmd *right) {
-    struct listcmd *cmd = malloc1(sizeof(*cmd));
+    struct listcmd *cmd = Malloc(sizeof(*cmd));
     memset(cmd, 0, sizeof(*cmd));
     cmd->type = LIST; cmd->left = left; cmd->right = right;
     return (struct cmd *)cmd;
 }
 struct cmd *backcmd(struct cmd *subcmd) {
-    struct backcmd *cmd = malloc1(sizeof(*cmd));
+    struct backcmd *cmd = Malloc(sizeof(*cmd));
     memset(cmd, 0, sizeof(*cmd));
     cmd->type = BACK; cmd->cmd = subcmd;
     return (struct cmd *)cmd;
@@ -537,6 +634,7 @@ int fork1(void) {
 }
 
 int main(void) {
+    vars = hash_init(NBUCKETS);
     static char buf[100];
     int fd;
     while ((fd = open("console", O_RDWR)) >= 0) {
