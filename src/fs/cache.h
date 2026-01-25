@@ -211,12 +211,12 @@ typedef struct {
                    associated with an atomic operation.
                    The caller must ensure that `ctx` is **running**.
 
-        @return the block number of the allocated block.
+        @return the block number of the allocated block, or 0 if no free block.
 
         @note you should use `acquire`, `sync` and `release` to do disk I/O
                 here.
 
-        @throw panic if there is no free block on disk.
+        @note returns 0 if there is no free block on disk.
      */
     usize (*alloc)(OpContext *ctx);
 

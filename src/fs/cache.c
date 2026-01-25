@@ -367,7 +367,9 @@ static usize cache_alloc(OpContext *ctx)
         cache_release(bm);
     }
 
-    ASSERT(allocated != (usize)-1);
+    if (allocated == (usize)-1) {
+        return 0;
+    }
     Block *b = cache_acquire(allocated);
     memset(b->data, 0, BLOCK_SIZE);
     cache_sync(ctx, b);
