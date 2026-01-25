@@ -18,6 +18,7 @@ void free_pgdir(struct pgdir *pgdir);
 void attach_pgdir(struct pgdir *pgdir);
 void vmmap(struct pgdir *pd, u64 va, void *ka, u64 flags);
 void copy_pgdir_eager(struct pgdir *src, struct pgdir *dst);
+void copy_pgdir_lazy(struct pgdir *src, struct pgdir *dst);
 int copyout(struct pgdir *pd, void *va, void *p, usize len);
 int vm_load_from_inode(struct pgdir* pd, u64 va, Inode* inode, usize offset, usize size);
 int vm_load_from_file (struct pgdir* pd, u64 va, File* f,      usize offset, usize size, u64 flags);

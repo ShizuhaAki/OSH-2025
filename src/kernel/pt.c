@@ -154,7 +154,7 @@ int vm_load_from_inode(struct pgdir *pd, u64 va, Inode *inode, usize offset,
         u32 should_read = MIN(PAGE_SIZE - voffset, size - did_read);
         if (inodes.read(inode, (u8 *)new_page + voffset, offset, should_read) !=
             should_read) {
-            kfree_page(new_page);
+           kfree_page(new_page);
             errk("could not read");
             return -1;
         }
@@ -275,6 +275,48 @@ void copy_pgdir_eager(struct pgdir *src, struct pgdir *dst)
     debugk(":leaving\n");
 }
 
+void copy_pgdir_lazy(struct pgdir *src, struct pgdir *dst)
+{
+    debugk("entering: copy_pgdir_lazy\n");
+    if (src->pt == NULL) {
+        debugk("src->pt is NULL, returning\n");
+        return;
+    }
+    
+    debugk("section_head: %p, next: %p\n", &src->section_head, src->section_head.next);
+    
+    foreach (node, &src->section_head) {
+        struct section *sec = container_of(node, struct section, stnode);
+
+        for (u64 page_base = PAGE_BASE(sec->begin); page_base < sec->end;
+             page_base += PAGE_SIZE) {
+            PTEntriesPtr src_pte = get_pte(src, page_base, false);
+
+            // Skip unallocated pages
+            if (src_pte != NULL && PAGE_VALID(*src_pte)) {
+                void *shared_page = GET_PTEPTR(*src_pte);
+                PTEntriesPtr dst_pte = get_pte(dst, page_base, true);
+                if (dst_pte == NULL) {
+                    errk("failed to alloc dst pte\n");
+                    PANIC();
+                }
+                if (PAGE_VALID(*dst_pte)) {
+                    continue;
+                }
+
+                share_page(shared_page);
+                *dst_pte = (*src_pte) | PTE_RO;
+
+                // Change original pte to readonly
+                *src_pte |= PTE_RO;
+            }
+        }
+    }
+
+    arch_tlbi_vmalle1is();
+    debugk(":leaving\n");
+}
+
 /*
  * Copy len bytes from p to user address va in page table pgdir.
  * Allocate physical pages if required.
@@ -308,4 +350,3 @@ int copyout(struct pgdir *pd, void *va, void *p, usize len)
     }
     return 0;
 }
-

@@ -7,12 +7,25 @@
 #include <common/list.h>
 #include <common/string.h>
 #include <kernel/printk.h>
+
 RefCount kalloc_page_cnt;
 SpinLock mem_lock;
 extern char end[];
 int page_cnt = 0;
 void *zero_page;
 QueueNode *pages;
+
+/* --- COW ADDITIONS START --- */
+#define MAX_PHY_PAGES (PHYSTOP / PAGE_SIZE) // Approx size based on physical memory top
+u8 ref_counts[MAX_PHY_PAGES];               // Reference count array
+SpinLock ref_lock;                          // Lock for ref_counts
+
+// Helper to convert Kernel Address to Physical Page Index
+static inline u64 kaddr_to_idx(void *ptr) {
+    return K2P((u64)ptr) / PAGE_SIZE;
+}
+/* --- COW ADDITIONS END --- */
+
 typedef struct PageHeader {
     ListNode link;
     u16 tot_blocks;
@@ -32,6 +45,11 @@ void kinit()
 {
     init_rc(&kalloc_page_cnt);
     init_spinlock(&mem_lock);
+    init_spinlock(&ref_lock); // Init ref lock
+
+    // Initialize ref counts to 0
+    memset(ref_counts, 0, sizeof(ref_counts));
+
     u64 base_page = PAGE_BASE((u64)(&end)) + 2 * PAGE_SIZE;
     for (u64 p = base_page; p < P2K(PHYSTOP); p += PAGE_SIZE) {
         add_to_queue(&pages, (QueueNode *)p);
@@ -39,6 +57,10 @@ void kinit()
     }
     zero_page = (void *)(base_page - PAGE_SIZE); /* != nil */
     memset(zero_page, 0, PAGE_SIZE);
+    
+    // Mark zero_page as having 1 reference so it is never accidentally freed
+    ref_counts[kaddr_to_idx(zero_page)] = 1;
+
     for (int i = 0; i < MAX_CLASSES; ++i) {
         init_spinlock(&class_locks[i]);
         class_pages_with_free[i] = NULL;
@@ -56,9 +78,23 @@ void *kalloc_page()
     }
     void *p = (void *)queue_top;
     release_spinlock(&mem_lock);
+    
+    // COW: Set ref count to 1
+    acquire_spinlock(&ref_lock);
+    ref_counts[kaddr_to_idx(p)] = 1;
+    release_spinlock(&ref_lock);
+
     memset(p, 0, PAGE_SIZE);
     increment_rc(&kalloc_page_cnt);
     return p;
+}
+
+// COW: Helper to manually increment ref count (used in fork)
+void share_page(void *p) {
+    if (p == NULL) return;
+    acquire_spinlock(&ref_lock);
+    ref_counts[kaddr_to_idx(p)]++;
+    release_spinlock(&ref_lock);
 }
 
 void kfree_page(void *p)
@@ -66,6 +102,21 @@ void kfree_page(void *p)
     if (p == NULL) {
         return;
     }
+
+    // COW: Decrement ref count; only free if it hits 0
+    acquire_spinlock(&ref_lock);
+    u64 idx = kaddr_to_idx(p);
+    
+    if (ref_counts[idx] > 0) 
+        ref_counts[idx]--;
+
+    if (ref_counts[idx] > 0) {
+        // Page is still shared, don't free physical memory
+        release_spinlock(&ref_lock);
+        return;
+    }
+    release_spinlock(&ref_lock);
+
     acquire_spinlock(&mem_lock);
     add_to_queue(&pages, (QueueNode *)p);
     release_spinlock(&mem_lock);
@@ -181,7 +232,8 @@ void kfree(void *ptr)
 }
 
 void* get_zero_page() {
-    return NULL;
+    // COW: Often useful to return the shared zero page
+    return zero_page;
 }
 
 u64 left_page_cnt()

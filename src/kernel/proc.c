@@ -342,7 +342,7 @@ int fork()
 
     // copy page table and sections
     acquire_spinlock(&parent->pgdir.lock);
-    copy_pgdir_eager(&parent->pgdir, &child->pgdir);
+    copy_pgdir_lazy(&parent->pgdir, &child->pgdir);
     copy_sections(&parent->pgdir.section_head, &child->pgdir.section_head);
     release_spinlock(&parent->pgdir.lock);
     debugk("done copying page table and sections");

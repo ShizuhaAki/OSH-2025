@@ -121,6 +121,7 @@ int pgfault_handler(u64 iss) {
 
     if (containing_sec == NULL) {
         warnk("requested address %llu does not seem be inside any section\n", addr);
+        release_spinlock(&p->pgdir.lock);
         return -1;
     }
 
@@ -240,6 +241,9 @@ void copy_sections(ListNode *from_head, ListNode *to_head)
         to_sec->end = from_sec->end;
         to_sec->flags = from_sec->flags;
         to_sec->fp = NULL;
+        to_sec->offset = 0;
+        to_sec->length = 0;
+        to_sec->prot = from_sec->prot;
 
         if (from_sec->fp != NULL) {
             to_sec->fp = file_dup(from_sec->fp);
@@ -250,5 +254,4 @@ void copy_sections(ListNode *from_head, ListNode *to_head)
         _insert_into_list(to_head, &to_sec->stnode);
     }
 }
-
 
