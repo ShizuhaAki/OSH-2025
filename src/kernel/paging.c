@@ -32,9 +32,7 @@ void free_sections(struct pgdir *pd) {
     release_spinlock(&pd->lock);
 }
 u64 sbrk(i64 size) {
-    if (size % PAGE_SIZE != 0) {
-        return -1;
-    }
+    debugk("sbrk calling %lld\n", size);
     Proc* p = thisproc();
     struct section* heap_sec = NULL;
     acquire_spinlock(&p->pgdir.lock);
@@ -53,25 +51,29 @@ u64 sbrk(i64 size) {
         return -1;
     }
 
+    debugk("sbrk: heap section [%llx, %llx)\n", heap_sec->begin, heap_sec->end);
     u64 old_end = heap_sec->end;
     if (size == 0) {
         // no need to allocate more
         // per manual page:  Calling sbrk() with an increment of 0 can be used to find the current location of the program break.
         release_spinlock(&p->pgdir.lock);
+        debugk("sbrk will give you %llx\n", old_end);
         return old_end;
     }
 
 
-    u64 new_end = old_end + size;
-    if (size < 0 && new_end < heap_sec->begin) {
+    i64 new_end = (i64)old_end + size;
+    if (size < 0 && new_end < (i64)heap_sec->begin) {
         warnk("you can't allocate negative memory");
         release_spinlock(&p->pgdir.lock);
         return -1;
     }
 
     if (size < 0) {
-        // Unmap and free pages in [new_end, old_end)
-        for (u64 addr = new_end; addr < old_end; addr += PAGE_SIZE) {
+        // Unmap and free fully unused pages in [PGROUNDUP(new_end), PGROUNDUP(old_end))
+        u64 unmap_start = PGROUNDUP((u64)new_end);
+        u64 unmap_end = PGROUNDUP(old_end);
+        for (u64 addr = unmap_start; addr < unmap_end; addr += PAGE_SIZE) {
             PTEntriesPtr pte = get_pte(&p->pgdir, addr, false);
             if (pte != NULL && PAGE_VALID(*pte)) {
                 void *page = GET_PTEPTR(*pte);
@@ -82,8 +84,9 @@ u64 sbrk(i64 size) {
         arch_tlbi_vmalle1is();
     }
 
-    heap_sec->end = new_end;
+    heap_sec->end = (u64)new_end;
     release_spinlock(&p->pgdir.lock);
+    debugk("sbrk will give you %llx\n", old_end);
     return old_end;
 }
 
@@ -228,6 +231,7 @@ int pgfault_handler(u64 iss) {
         release_spinlock(&p->pgdir.lock);
         return 0;
     }
+    warnk("pgfault handler is GOING DOWN!!!\n");
     release_spinlock(&p->pgdir.lock);
     return -1;
 }
@@ -254,4 +258,3 @@ void copy_sections(ListNode *from_head, ListNode *to_head)
         _insert_into_list(to_head, &to_sec->stnode);
     }
 }
-

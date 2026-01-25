@@ -28,7 +28,19 @@ define_syscall(yield) {
 
 define_syscall(pstat) { return (u64)left_page_cnt(); }
 
-define_syscall(sbrk, i64 size) { return sbrk(size); }
+define_syscall(sbrk, i64 size) { printk("sys_sbrk enter\n"); return sbrk(size); }
+
+define_syscall(brk, void *addr) {
+    u64 cur = sbrk(0);
+    if (cur == (u64)-1)
+        return (u64)-1;
+    if (addr == NULL)
+        return cur;
+    i64 delta = (i64)((u64)addr - cur);
+    if (sbrk(delta) == (u64)-1)
+        return (u64)-1;
+    return (u64)addr;
+}
 
 define_syscall(clone, int flag, void *childstk) {
     if (flag != 17) {
@@ -63,7 +75,6 @@ define_syscall(wait4, int pid, int *wstatus, int options, void *rusage)
     if (pid == -1) {
         ret = wait(&code);
     } else {
-        int code;
         do {
             ret = wait(&code);
         } while (ret != pid);
@@ -72,5 +83,5 @@ define_syscall(wait4, int pid, int *wstatus, int options, void *rusage)
     if (wstatus) {
         *wstatus = code;
     }
-    return pid;
+    return ret;
 }

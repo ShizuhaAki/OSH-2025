@@ -85,6 +85,8 @@ int execve(const char *path, char *const argv[], char *const envp[])
         sec->end = program_header.p_vaddr + program_header.p_memsz;
         sec->flags = 0;
         sec->fp = NULL;
+        debugk("execve: PT_LOAD vaddr=%llx memsz=%llx end=%llx\n",
+               sec->begin, (u64)program_header.p_memsz, sec->end);
 
         switch (program_header.p_flags) {
         case (PF_R | PF_W):
@@ -137,6 +139,7 @@ int execve(const char *path, char *const argv[], char *const envp[])
     debugk("execve[%d], done loading files\n", thisproc()->pid);
 
     heap_start = PGROUNDUP(heap_start);
+    debugk("execve: heap_start=%llx\n", heap_start);
 
     // create heap section
     struct section *heap_sec = (struct section *)kalloc(sizeof(struct section));

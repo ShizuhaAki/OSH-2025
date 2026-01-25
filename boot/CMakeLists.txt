@@ -16,16 +16,12 @@ set(boot_files
     "start4.elf"
     "start4cd.elf")
 
-set(user_files "init" 
-"cat"
-"sh"
-"echo"
-"ls"
-"mkfs"
-"mkdir"
-"usertests"
-"mmaptest"
-"copycat")
+file(GLOB user_main_files RELATIVE ${CMAKE_SOURCE_DIR}/src/user ${CMAKE_SOURCE_DIR}/src/user/*/main.c)
+set(user_files "")
+foreach(main_file ${user_main_files})
+    get_filename_component(user_dir ${main_file} DIRECTORY)
+    list(APPEND user_files ${user_dir})
+endforeach()
 
 foreach(file ${user_files})
     list(APPEND bin_list ../src/user/${file})
