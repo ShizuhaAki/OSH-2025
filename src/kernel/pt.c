@@ -211,7 +211,7 @@ int vm_write_to_file(struct pgdir* pd, u64 va, File* f, usize offset, usize size
 
     while (did_write < size) {
         u64 vbase = PAGE_BASE(vptr);
-        PTEntriesPtr pte = get_pte(pd, va, false);
+        PTEntriesPtr pte = get_pte(pd, vptr, false);
         if (pte == NULL || !PAGE_VALID(*pte)) {
             return 0;
         }
