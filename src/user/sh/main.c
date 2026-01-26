@@ -84,7 +84,9 @@ void PANIC(char *s) {
 // and executes it. It returns the exit status.
 // This allows commands to run other commands.
 int eval_script(char *script) {
-    struct cmd *cmd = parsecmd(script);
+    // parsecmd mutates its input; copy so callers can reuse blocks
+    char *script_copy = Strdup(script);
+    struct cmd *cmd = parsecmd(script_copy);
     int status = runcmd_shell(cmd);
     printf("%d", status);
     return status;
