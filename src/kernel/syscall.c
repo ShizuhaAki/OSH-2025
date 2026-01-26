@@ -59,7 +59,7 @@ bool user_readable(const void *start, usize size) {
         node = node->next
     ) {
         struct section* sec = container_of(node, struct section, stnode);
-        if (sec->begin <= (u64)start && sec->end > (u64)start + size) {
+        if (sec->begin <= (u64)start && sec->end >= (u64)start + size) {
             return true;
         } 
     }
@@ -78,7 +78,7 @@ bool user_writeable(const void *start, usize size) {
         node = node->next
     ) {
         struct section* sec = container_of(node, struct section, stnode);
-        if (sec->begin <= (u64)start && sec->end > (u64)start + size) {
+        if (sec->begin <= (u64)start && sec->end >= (u64)start + size) {
             return (sec->flags & (ST_RO)) == 0;
         } 
     }

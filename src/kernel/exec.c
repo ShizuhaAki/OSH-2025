@@ -115,17 +115,7 @@ int execve(const char *path, char *const argv[], char *const envp[])
         if (program_header.p_filesz < program_header.p_memsz) {
             // we have bss
             while (vptr < sec->end) {
-                void *bss_page = kalloc_page();
-                if (bss_page == NULL) {
-                    free_sections(&new_pgdir);
-                    free_pgdir(&new_pgdir);
-                    inodes.unlock(inode);
-                    inodes.put(&ctx, inode);
-                    bcache.end_op(&ctx);
-                    return -1;
-                }
-                memset(bss_page, 0, PAGE_SIZE);
-                vmmap(&new_pgdir, vptr, bss_page, PTE_USER_DATA);
+                vmmap(&new_pgdir, vptr, get_zero_page(), PTE_USER_DATA | PTE_RO);
                 vptr += PAGE_SIZE;
             }
         }
